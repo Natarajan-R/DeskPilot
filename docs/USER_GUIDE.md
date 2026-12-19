@@ -378,6 +378,8 @@ Because `--save-draft` skips leads that already have an unsent draft, running it
 
 ### Timestamps and time zones
 
+Timestamps are stored in UTC (ISO 8601). Every "which day" decision—due dates, stale age, scorecard windows, calendar days—uses your local timezone (`DESKPILOT_TIMEZONE` or the system zone).
+
 ### File permissions
 
 The database, its folder, backups, exports and the timers' output are created readable by your user only (`600` files, `700` folders). If you copied an older database in by hand, `deskpilot init` tightens it.
@@ -388,4 +390,17 @@ Lead fields, notes, interaction history, calendar text, document excerpts and we
 
 **What leaves your machine:** nothing, unless you click **Search Local + Web** on the Knowledge page or tick **Include web research** on a lead. Web research sends only the company name (plus the word "company") to the search service; results are cached for 24 hours.
 
-Timestamps are stored in UTC (ISO 8601). Every "which day" decision—due dates, stale age, scorecard windows, calendar days—uses your local timezone (`DESKPILOT_TIMEZONE` or the system zone).
+---
+
+## 8. About the Author
+
+DeskPilot was designed and built by **Natarajan Ramasamy**, a software engineer and systems architect with more than 30 years in IT, and the author of four hands-on books on local-first AI:
+
+* *Enterprise AI Workflow Automation: Building Resilient Agentic Systems*
+* *Building a Local AI Coding Agent: A Hands-On Guide to Building Autonomous, Offline Coding Agents*
+* *Agentic AI — A Hands-On Guide: Building Production-Grade AI Agents from First Principles*
+* *GraphRAG: Building an Intelligent Research Assistant with Knowledge Graphs*
+
+[LinkedIn](https://www.linkedin.com/in/natarajan-ramasamy-7524a42/) · [Amazon author page](https://www.amazon.com/stores/author/B0H3T2MG83) · Full bio, book links and contact details: [About the Author](AUTHOR.md)
+
+Found a bug or have an idea? Please open an issue on [GitHub](https://github.com/Natarajan-R/DeskPilot/issues).
