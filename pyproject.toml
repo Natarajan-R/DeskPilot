@@ -9,6 +9,7 @@ description = "A local-first, privacy-preserving AI personal secretary and sales
 readme = "readme.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
+authors = [{ name = "Natarajan Ramasamy" }]
 dependencies = [
     "pydantic>=2.0",
     "pymupdf>=1.24",
@@ -18,6 +19,12 @@ dependencies = [
     "recurring-ical-events>=3.3",
     "tzdata>=2024.1",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Natarajan-R/DeskPilot"
+Documentation = "https://github.com/Natarajan-R/DeskPilot/blob/main/docs/USER_GUIDE.md"
+Issues = "https://github.com/Natarajan-R/DeskPilot/issues"
+Author = "https://github.com/Natarajan-R/DeskPilot/blob/main/docs/AUTHOR.md"
 
 [project.optional-dependencies]
 web = [

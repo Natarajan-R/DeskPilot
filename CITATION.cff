@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use DeskPilot in your work, please cite it as below."
+title: "DeskPilot: a local-first AI sales assistant"
+type: software
+authors:
+  - family-names: "Ramasamy"
+    given-names: "Natarajan"
+repository-code: "https://github.com/Natarajan-R/DeskPilot"
+url: "https://github.com/Natarajan-R/DeskPilot/blob/main/docs/AUTHOR.md"
+license: MIT
+version: "0.4.0"
+date-released: "2026-12-19"
+keywords:
+  - local-llm
+  - crm
+  - sales
+  - privacy
