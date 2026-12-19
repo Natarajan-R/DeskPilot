@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Import from Calendar — DeskPilot{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <p class="muted" style="margin:0;"><a href="/crm">&larr; Mini CRM</a></p>
+    <h1>Import Leads from Calendar</h1>
+    <p class="subtitle">External attendees of meetings (e.g. Cal.com bookings) who are not in your CRM yet</p>
+  </div>
+</div>
+
+{% if not calendar_configured %}
+  <div class="banner banner-warn">No calendar configured. Set <code>DESKPILOT_CALENDAR_ICS</code> in <code>.env</code> or start with <code>deskpilot serve --ics PATH</code>.</div>
+{% endif %}
+
+<form class="toolbar" method="get" action="/crm/import/calendar">
+  <div><label for="db">Days back</label><input id="db" name="days_back" type="number" min="0" max="365" value="{{ days_back }}"></div>
+  <div><label for="da">Days ahead</label><input id="da" name="days_ahead" type="number" min="0" max="365" value="{{ days_ahead }}"></div>
+  <button type="submit" class="btn">Refresh</button>
+</form>
+
+<section class="card">
+  {% if candidates %}
+  <form method="post" action="/crm/import/calendar">
+    <input type="hidden" name="days_back" value="{{ days_back }}">
+    <input type="hidden" name="days_ahead" value="{{ days_ahead }}">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th></th><th>Name</th><th>Email</th><th>Company (guessed)</th><th>Meeting</th><th>Date</th></tr></thead>
+        <tbody>
+          {% for c in candidates %}
+          <tr>
+            <td><input type="checkbox" name="selected" value="{{ c.key }}" style="width:auto;" aria-label="Import {{ c.name }}"></td>
+            <td>{{ c.name }}</td>
+            <td>{{ c.email }}</td>
+            <td>{{ c.company or '—' }}</td>
+            <td>{{ c.event_summary }}</td>
+            <td>{{ c.event_date }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="toolbar" style="margin-top: 0.75rem;">
+      <div>
+        <label for="cal-stage">Import as stage</label>
+        <select id="cal-stage" name="stage">
+          {% for stage in stages %}<option value="{{ stage.value }}" {% if stage.value == 'Discovery' %}selected{% endif %}>{{ stage.value }}</option>{% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary">Import Selected</button>
+    </div>
+  </form>
+  <p class="muted">Your own addresses are excluded via <code>DESKPILOT_OWNER_EMAILS</code>. Only selected rows are imported.</p>
+  {% else %}
+    <p class="muted">No new external attendees found in this window.</p>
+  {% endif %}
+</section>
+{% endblock %}

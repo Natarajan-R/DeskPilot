@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block head_extra %}{% if jobs_active %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% block title %}Knowledge Base — DeskPilot{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Knowledge Base</h1>
+    <p class="subtitle">{{ folders | length }} watched folder(s) &middot; {{ total_docs }} indexed document(s), {{ total_chunks }} chunk(s)</p>
+  </div>
+</div>
+
+{% if jobs_active %}
+  <div class="banner banner-warn">Indexing in progress&hellip; this page refreshes automatically. You can keep using other tabs.</div>
+{% endif %}
+
+<section class="card">
+  <h2>Quick Search</h2>
+  <form method="get" action="/knowledge">
+    <div class="form-grid" style="grid-template-columns: 1fr auto;">
+      <div>
+        <label for="kb-query">Search indexed books, PDFs, EPUBs, and notes</label>
+        <input id="kb-query" name="q" type="text" value="{{ query }}" placeholder="e.g., pricing tiers or case study">
+      </div>
+      <div>
+        <button type="submit" class="btn btn-primary">Search</button>
+      </div>
+    </div>
+    <label style="display: inline-flex; align-items: center; gap: 0.4rem; margin-top: 0.6rem; margin-bottom: 0; font-size: 0.84rem; color: var(--muted); cursor: pointer;">
+      <input type="checkbox" name="web" value="1" {% if include_web %}checked{% endif %} style="width: auto; margin: 0;">
+      <span>Search Local + Web (opt-in, cached in SQLite)</span>
+    </label>
+  </form>
+
+  {% if query %}
+    <div style="margin-top: 1rem;">
+      <h3 style="margin: 0 0 0.45rem; font-size: 0.95rem;">Local Excerpts</h3>
+      {% if search_results %}
+        <p class="muted" style="margin: 0 0 0.5rem;">{{ search_results | length }} result(s) for &ldquo;{{ query }}&rdquo;</p>
+        <ul class="list-clean">
+          {% for hit in search_results %}
+            <li>
+              <strong>{{ hit.title or hit.file_path }}</strong>{% if hit.page_number %} p.{{ hit.page_number }}{% endif %}
+              {% if hit.doc_type %}<span class="badge">{{ hit.doc_type.value }}</span>{% endif %}
+              <span class="badge">score {{ '%.3f' % hit.score }}</span>
+              <div style="margin-top: 0.25rem;">{{ hit.snippet }}</div>
+              <div class="muted">{{ hit.file_path }}</div>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="muted" style="margin: 0;">No matching local excerpts found for &ldquo;{{ query }}&rdquo;.</p>
+      {% endif %}
+    </div>
+
+    {% if include_web %}
+      <div style="margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border);">
+        <h3 style="margin: 0 0 0.5rem; font-size: 0.95rem;">
+          Web Results (Cached)
+          {% if web_result %}
+            {% if web_result.cached %}
+              <span class="badge badge-ok">Cached</span>
+            {% else %}
+              <span class="badge badge-sent">Live</span>
+            {% endif %}
+          {% endif %}
+        </h3>
+
+        {% if web_error %}
+          <div class="banner banner-warn" style="margin-bottom: 0;">{{ web_error }}</div>
+        {% elif web_result and web_result.results %}
+          <p class="muted" style="margin: 0 0 0.5rem;">
+            {{ web_result.results | length }} result(s) &middot; fetched {{ web_result.fetched_at }}
+          </p>
+          <ul class="list-clean">
+            {% for item in web_result.results %}
+              <li>
+                <a href="{{ item.url }}" target="_blank" rel="noopener noreferrer"><strong>{{ item.title }}</strong></a>
+                {% if item.snippet %}<div style="margin-top: 0.2rem;">{{ item.snippet }}</div>{% endif %}
+                <div class="muted">{{ item.url }}</div>
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="muted" style="margin: 0;">No web results returned.</p>
+        {% endif %}
+      </div>
+    {% endif %}
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Add Watched Folder</h2>
+  <form method="post" action="/knowledge/add">
+    <div class="form-grid" style="grid-template-columns: 2fr 1fr auto;">
+      <div>
+        <label for="folder-path">Folder Path *</label>
+        <input id="folder-path" name="path" type="text" required placeholder="/home/user/Reference">
+      </div>
+      <div>
+        <label for="folder-label">Label (optional)</label>
+        <input id="folder-label" name="label" type="text" placeholder="Resumes &amp; Books">
+      </div>
+      <div>
+        <button type="submit" class="btn btn-primary">Add &amp; Index</button>
+      </div>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Watched Folders</h2>
+  {% if folders %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Label</th>
+            <th>Path</th>
+            <th class="num">Docs</th>
+            <th class="num">Chunks</th>
+            <th>Last Indexed</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for folder in folders %}
+            <tr>
+              <td><strong>{{ folder.label or '—' }}</strong></td>
+              <td><code>{{ folder.path }}</code></td>
+              <td class="num">{{ folder.document_count }}</td>
+              <td class="num">{{ folder.chunk_count }}</td>
+              <td class="muted">
+                {{ folder.last_indexed_at | ts if folder.last_indexed_at else 'Never' }}
+                {% if folder.latest_job %}
+                  <div>
+                    {% if folder.latest_job.status in ['queued', 'running'] %}<span class="badge badge-warn">{{ folder.latest_job.status }}&hellip;</span>
+                    {% elif folder.latest_job.status == 'failed' %}<span class="badge badge-high" title="{{ folder.latest_job.error }}">failed</span>
+                    {% else %}<span class="badge badge-ok">done</span>{% if folder.latest_job.summary %} <span title="indexed / updated / removed">+{{ folder.latest_job.summary.indexed }} ~{{ folder.latest_job.summary.updated }} &minus;{{ folder.latest_job.summary.removed or 0 }}</span>{% endif %}
+                    {% endif %}
+                  </div>
+                {% endif %}
+              </td>
+              <td class="num" style="white-space: nowrap;">
+                <form class="inline-form" method="post" action="/knowledge/{{ folder.id }}/index">
+                  <button type="submit" class="btn btn-sm">Re-index</button>
+                </form>
+                <form class="inline-form" method="post" action="/knowledge/{{ folder.id }}/delete" data-confirm="Remove this watched folder? Existing indexed chunks will stay searchable offline.">
+                  <button type="submit" class="btn btn-sm btn-delete">Remove</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="muted" style="margin: 0.75rem 0 0;">Removing a watched folder only stops tracking it; previously indexed chunks remain searchable offline. Re-indexing removes entries for files you deleted from a folder that is present.</p>
+  {% else %}
+    <p class="muted">No watched folders yet. Add a local folder above to index PDFs, EPUBs, Markdown, and text files.</p>
+  {% endif %}
+</section>
+{% endblock %}
+

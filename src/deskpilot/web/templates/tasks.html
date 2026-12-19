@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Tasks — DeskPilot{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Task Planner</h1>
+    <p class="subtitle">{{ open_tasks | length }} open &middot; {{ done_tasks | length }} completed</p>
+  </div>
+</div>
+
+<section class="card">
+  <h2>Add Task</h2>
+  <form method="post" action="/tasks">
+    <div class="form-grid">
+      <div>
+        <label for="task-title">Title *</label>
+        <input id="task-title" name="title" type="text" required placeholder="Prepare discovery call agenda">
+      </div>
+      <div>
+        <label for="task-goal">Goal</label>
+        <input id="task-goal" name="goal" type="text" placeholder="Q1 Pipeline">
+      </div>
+      <div>
+        <label for="task-due">Due Date</label>
+        <input id="task-due" name="due_date" type="date">
+      </div>
+      <div>
+        <label for="task-priority">Priority</label>
+        <select id="task-priority" name="priority">
+          {% for priority in priorities %}
+            <option value="{{ priority.value }}" {% if priority.value == 'Medium' %}selected{% endif %}>{{ priority.value }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div><button type="submit" class="btn btn-primary">Add Task</button></div>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Open Tasks ({{ open_tasks | length }})</h2>
+  {% if open_tasks %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Title</th><th>Goal</th><th>Due</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody>
+          {% for task in open_tasks %}
+            <tr>
+              <td><strong>{{ task.title }}</strong></td>
+              <td>{{ task.goal or '—' }}</td>
+              <td>{% if task.due_date %}<span class="{% if task.due_date < today %}overdue{% endif %}">{{ task.due_date }}</span>{% else %}—{% endif %}</td>
+              <td><span class="badge {% if task.priority.value == 'High' %}badge-high{% endif %}">{{ task.priority.value }}</span></td>
+              <td>
+                <form class="inline-form" method="post" action="/tasks/{{ task.id }}/status">
+                  <select name="status" aria-label="Status for {{ task.title }}" data-autosubmit>
+                    {% for st in statuses %}<option value="{{ st.value }}" {% if st.value == task.status.value %}selected{% endif %}>{{ st.value }}</option>{% endfor %}
+                  </select>
+                  <noscript><button type="submit" class="btn btn-sm">Set</button></noscript>
+                </form>
+              </td>
+              <td>
+                <form class="inline-form" method="post" action="/tasks/{{ task.id }}/done"><button type="submit" class="btn btn-sm btn-approve">Mark Done</button></form>
+                <form class="inline-form" method="post" action="/tasks/{{ task.id }}/delete" data-confirm="Delete this item? It can be restored from Recently deleted for 30 days, then it is permanently deleted."><button type="submit" class="btn btn-sm btn-delete">Delete</button></form>
+                <details class="edit-details">
+                  <summary class="btn btn-sm">Edit</summary>
+                  <form method="post" action="/tasks/{{ task.id }}/edit" class="form-grid">
+                    <div><label>Title</label><input name="title" type="text" required value="{{ task.title }}"></div>
+                    <div><label>Goal</label><input name="goal" type="text" value="{{ task.goal or '' }}"></div>
+                    <div><label>Due</label><input name="due_date" type="date" value="{{ task.due_date or '' }}"></div>
+                    <div><label>Priority</label><select name="priority">{% for p in priorities %}<option value="{{ p.value }}" {% if p.value == task.priority.value %}selected{% endif %}>{{ p.value }}</option>{% endfor %}</select></div>
+                    <div><button type="submit" class="btn btn-sm btn-primary">Save</button></div>
+                  </form>
+                </details>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">No open tasks.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Completed Tasks ({{ done_tasks | length }})</h2>
+  {% if done_tasks %}
+    <ul class="list-clean">
+      {% for task in done_tasks %}
+        <li style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;">
+          <div>
+            <span class="badge badge-ok">Done</span>
+            <strong>{{ task.title }}</strong>
+            {% if task.goal %}<span class="muted"> &middot; {{ task.goal }}</span>{% endif %}
+          </div>
+          <form class="inline-form" method="post" action="/tasks/{{ task.id }}/delete" data-confirm="Delete this item? It can be restored from Recently deleted for 30 days, then it is permanently deleted.">
+            <button type="submit" class="btn btn-sm btn-delete">Delete</button>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">No completed tasks yet.</p>
+  {% endif %}
+</section>
+{% set trash_next = '/tasks' %}
+{% include "_trash.html" %}
+{% endblock %}

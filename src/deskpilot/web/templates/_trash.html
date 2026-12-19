@@ -1,0 +1,18 @@
+{% if trash %}
+<section class="card">
+  <details>
+    <summary><strong>Recently deleted ({{ trash | length }})</strong> <span class="muted">&mdash; restorable for 30 days, then permanently deleted</span></summary>
+    <ul class="list-clean">
+      {% for item in trash %}
+        <li>
+          {{ item.label }} <span class="muted">deleted {{ item.deleted_at | ts }}</span>
+          <form class="inline-form" method="post" action="/trash/{{ item.id }}/restore">
+            <input type="hidden" name="next_url" value="{{ trash_next }}">
+            <button type="submit" class="btn btn-sm">Restore</button>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+  </details>
+</section>
+{% endif %}

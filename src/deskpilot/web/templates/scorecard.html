@@ -1,0 +1,228 @@
+{% extends "base.html" %}
+{% block title %}Sales Scorecard — DeskPilot{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Sales Scorecard</h1>
+    <p class="subtitle">{{ summary.days }}-day window: {{ summary.start_date }} to {{ summary.end_date }}</p>
+  </div>
+  <div class="pill-row" style="margin-bottom: 0;">
+    <a href="/scorecard?days=7" class="pill {% if summary.days == 7 %}active{% endif %}">7 days</a>
+    <a href="/scorecard?days=14" class="pill {% if summary.days == 14 %}active{% endif %}">14 days</a>
+    <a href="/scorecard?days=30" class="pill {% if summary.days == 30 %}active{% endif %}">30 days</a>
+    <a href="/scorecard?days=90" class="pill {% if summary.days == 90 %}active{% endif %}">90 days</a>
+  </div>
+</div>
+
+<h2 style="font-size: 1rem; margin: 0 0 0.5rem;">Outcomes</h2>
+<div class="kpi-grid">
+  <div class="kpi">
+    <div class="kpi-label">Outreach Sent</div>
+    <div class="kpi-value">{{ summary.outreach_sent }}{% if summary.outreach_target %} <span class="muted" style="font-size: 0.9rem;">/ {{ summary.outreach_target }}</span>{% endif %}</div>
+    {% if summary.outreach_target %}
+      {% set pct = [100, (summary.outreach_sent * 100 // summary.outreach_target)] | min %}
+      <div class="progress {% if summary.outreach_sent >= summary.outreach_target %}met{% endif %}"><span style="width: {{ pct }}%;"></span></div>
+    {% endif %}
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Reply Rate</div>
+    <div class="kpi-value">{% if summary.reply_rate is not none %}{{ '%.0f' % (summary.reply_rate * 100) }}%{% else %}—{% endif %}</div>
+    <div class="muted">{{ summary.replies_received }} repl{{ 'y' if summary.replies_received == 1 else 'ies' }} &middot; {{ summary.leads_contacted }} lead(s) contacted</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Discovery / Proposals</div>
+    <div class="kpi-value">{{ summary.discovery_calls }} / {{ summary.proposals_sent }}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Won / Lost</div>
+    <div class="kpi-value">{{ summary.deals_won }} / {{ summary.deals_lost }}</div>
+    <div class="muted">Won value {{ summary.won_value | money }}</div>
+  </div>
+</div>
+
+{% if trend %}
+<section class="card">
+  <h2>Weekly Trend (last {{ trend | length }} weeks)</h2>
+  <p class="muted">Each bar is one week of outreach; the marker shows your weekly target.</p>
+  <div class="table-wrap">
+    <table class="trend-table">
+      <thead><tr><th>Week</th><th>Outreach</th><th class="num">Replies</th><th class="num">Discovery</th><th class="num">Proposals</th><th class="num">Won</th><th class="num">Won value</th></tr></thead>
+      <tbody>
+        {% for p in trend %}
+          <tr>
+            <td class="muted" style="white-space: nowrap;">{{ p.week_start[5:] }} → {{ p.week_end[5:] }}</td>
+            <td style="min-width: 12rem;">
+              <div class="trend-bar" title="{{ p.outreach_sent }} sent / target {{ p.outreach_target }}">
+                <span class="trend-fill {% if p.outreach_sent >= p.outreach_target and p.outreach_target %}met{% endif %}" style="width: {{ (p.outreach_sent * 100 // trend_max) }}%;"></span>
+                {% if p.outreach_target %}<span class="trend-target" style="left: {{ (p.outreach_target * 100 // trend_max) }}%;"></span>{% endif %}
+              </div>
+              <span class="muted">{{ p.outreach_sent }} / {{ p.outreach_target }}</span>
+            </td>
+            <td class="num">{{ p.replies_received }}</td>
+            <td class="num">{{ p.discovery_calls }}</td>
+            <td class="num">{{ p.proposals_sent }}</td>
+            <td class="num">{{ p.deals_won }}</td>
+            <td class="num">{{ p.won_value | money }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Open Pipeline (now): {{ summary.open_pipeline_value | money }}</h2>
+    <table>
+      <thead><tr><th>Stage</th><th class="num">Leads</th><th class="num">Value</th></tr></thead>
+      <tbody>
+        {% for stage, bucket in summary.pipeline_by_stage.items() %}
+          <tr><td>{{ stage }}</td><td class="num">{{ bucket.count | int }}</td><td class="num">{{ bucket.value | money }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>Product vs Consulting</h2>
+    <table>
+      <thead><tr><th>Offer</th><th class="num">Open</th><th class="num">Open Value</th><th class="num">Contacted</th><th class="num">Won</th><th class="num">Won Value</th></tr></thead>
+      <tbody>
+        {% for offer, b in summary.by_offer.items() %}
+          <tr><td>{{ offer }}</td><td class="num">{{ b.open | int }}</td><td class="num">{{ b.open_value | money }}</td><td class="num">{{ b.contacted | int }}</td><td class="num">{{ b.won | int }}</td><td class="num">{{ b.won_value | money }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+
+<section class="card">
+  <h2>Conversion Funnel (all time, {{ funnel.total_leads }} leads)</h2>
+  <p class="muted">"Reached" counts every lead that ever got to that stage, including ones later lost. Each conversion shows its numbers, so a small sample is obvious.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Stage</th><th class="num">Reached</th><th style="min-width: 10rem;"></th><th>Converted to next stage</th></tr></thead>
+      <tbody>
+        {% for step in funnel.steps %}
+          <tr>
+            <td>{{ step.stage }}</td>
+            <td class="num">{{ step.reached }}</td>
+            <td><div class="funnel-bar" style="width: {{ (step.reached * 100 // funnel_max) }}%;"></div></td>
+            <td>{% if step.conversion_to_next %}{{ step.conversion_to_next.describe() }}{% else %}<span class="muted">—</span>{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="kpi-grid" style="margin-top: 0.75rem;">
+    <div class="kpi"><div class="kpi-label">Win Rate (won ÷ decided)</div><div class="kpi-value">{% if funnel.win_rate.value is not none %}{{ '%.0f' % (funnel.win_rate.value * 100) }}%{% else %}—{% endif %}</div><div class="muted">{{ funnel.win_rate.numerator }} won of {{ funnel.win_rate.denominator }} won or lost</div></div>
+    <div class="kpi"><div class="kpi-label">Average Won Deal</div><div class="kpi-value">{% if funnel.average_deal_value is not none %}{{ funnel.average_deal_value | money }}{% else %}—{% endif %}</div><div class="muted">over {{ funnel.deals_with_value }} won deal(s) with a value</div></div>
+    <div class="kpi"><div class="kpi-label">Average Sales Cycle</div><div class="kpi-value">{% if funnel.average_cycle_days is not none %}{{ '%.0f' % funnel.average_cycle_days }} days{% else %}—{% endif %}</div><div class="muted">added → won, over {{ funnel.cycle_samples }} deal(s)</div></div>
+    <div class="kpi"><div class="kpi-label">Won Value (all time)</div><div class="kpi-value">{{ funnel.won_value | money }}</div><div class="muted">{{ funnel.won_count }} deal(s) won</div></div>
+  </div>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Revenue by Source</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Source</th><th class="num">Leads</th><th>Win rate</th><th class="num">Won value</th><th class="num">Open pipeline</th></tr></thead>
+        <tbody>
+          {% for row in funnel.by_source %}
+            <tr><td>{{ row.source }}</td><td class="num">{{ row.leads }}</td><td>{{ row.win_rate.describe() }}</td><td class="num">{{ row.won_value | money }}</td><td class="num">{{ row.open_pipeline | money }}</td></tr>
+          {% else %}
+            <tr><td colspan="5" class="muted">No leads yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Lost Reasons</h2>
+    {% if funnel.lost_reasons or funnel.lost_without_reason %}
+      <table>
+        <thead><tr><th>Reason</th><th class="num">Deals</th></tr></thead>
+        <tbody>
+          {% for reason, count in funnel.lost_reasons %}<tr><td>{{ reason }}</td><td class="num">{{ count }}</td></tr>{% endfor %}
+          {% if funnel.lost_without_reason %}<tr><td class="muted">(no reason recorded)</td><td class="num">{{ funnel.lost_without_reason }}</td></tr>{% endif %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="muted">No deals lost yet. When you mark a lead Lost, you'll be asked why, so patterns show up here.</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <h2>Stage Entries in Window</h2>
+  <p class="muted">How many leads entered each stage (new leads + stage moves) during the window.</p>
+  <table>
+    <thead><tr>{% for stage in summary.stage_entries %}<th class="num">{{ stage }}</th>{% endfor %}</tr></thead>
+    <tbody><tr>{% for stage, count in summary.stage_entries.items() %}<td class="num">{{ count }}</td>{% endfor %}</tr></tbody>
+  </table>
+</section>
+
+<h2 style="font-size: 1rem; margin: 1rem 0 0.5rem;">Activity</h2>
+<div class="kpi-grid">
+  <div class="kpi"><div class="kpi-label">Leads Added</div><div class="kpi-value">{{ summary.leads_added }}</div></div>
+  <div class="kpi"><div class="kpi-label">Drafts Created</div><div class="kpi-value">{{ summary.drafts_created }}</div></div>
+  <div class="kpi"><div class="kpi-label">Pending Approval</div><div class="kpi-value">{{ summary.drafts_pending }}</div></div>
+  <div class="kpi"><div class="kpi-label">Tasks Done / Open</div><div class="kpi-value">{{ summary.tasks_completed }} / {{ summary.tasks_open }}</div></div>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>New Leads by Stage</h2>
+    <table>
+      <thead><tr><th>Stage</th><th class="num">Count</th></tr></thead>
+      <tbody>
+        {% for stage, count in summary.leads_by_stage.items() %}
+          <tr><td>{{ stage }}</td><td class="num">{{ count }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>Tasks by Status</h2>
+    <table>
+      <thead><tr><th>Status</th><th class="num">Count</th></tr></thead>
+      <tbody>
+        {% for status, count in summary.tasks_by_status.items() %}
+          <tr><td>{{ status }}</td><td class="num">{{ count }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Drafts by Status</h2>
+    <table>
+      <thead><tr><th>Status</th><th class="num">Count</th></tr></thead>
+      <tbody>
+        <tr><td>Approved</td><td class="num">{{ summary.drafts_approved }}</td></tr>
+        <tr><td>Sent</td><td class="num">{{ summary.drafts_sent }}</td></tr>
+        <tr><td>Pending Approval</td><td class="num">{{ summary.drafts_pending }}</td></tr>
+        <tr><td>Rejected</td><td class="num">{{ summary.drafts_rejected }}</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>Drafts by Type</h2>
+    <table>
+      <thead><tr><th>Type</th><th class="num">Count</th></tr></thead>
+      <tbody>
+        {% for dtype, count in summary.drafts_by_type.items() %}
+          <tr><td>{{ dtype }}</td><td class="num">{{ count }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+{% endblock %}

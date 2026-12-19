@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deskpilot"
+version = "0.4.0"
+description = "A local-first, privacy-preserving AI personal secretary and sales chief of staff."
+readme = "readme.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "pydantic>=2.0",
+    "pymupdf>=1.24",
+    "python-dotenv>=1.0",
+    "typer>=0.12",
+    "icalendar>=6.0",
+    "recurring-ical-events>=3.3",
+    "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+web = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.9",
+]
+dev = [
+    "pytest>=8.0",
+    "httpx2>=2.0",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+deskpilot = "deskpilot.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"deskpilot.web" = ["templates/*.html", "static/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+# Correctness- and bug-focused checks (FastAPI File/Form/Query defaults are intentional).
+select = ["F", "E9", "B", "W605", "PLE"]
+ignore = ["B008"]

@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+dist/
+build/
+.pytest_cache/
+
+# Local data & environment
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/.*.lock
+.env
+memory.md
+backups/
+briefs/
+
+examples/demo/.demo/
+examples/demo/today.ics

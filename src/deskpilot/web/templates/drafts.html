@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block title %}Drafts — DeskPilot{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Drafts &amp; Approval Queue</h1>
+    <p class="subtitle">
+      {% if selected_status == 'all' %}{{ drafts | length }} total draft(s){% else %}{{ drafts | length }} draft(s) in {{ selected_status }}{% endif %}
+      &middot; Nothing is ever sent automatically
+    </p>
+  </div>
+</div>
+
+<div class="pill-row">
+  {% for status in statuses %}
+    <a href="/drafts?status={{ status.value | urlencode }}" class="pill {% if selected_status == status.value %}active{% endif %}">
+      {{ status.value }} ({{ status_counts[status.value] }})
+    </a>
+  {% endfor %}
+  <a href="/drafts?status=all" class="pill {% if selected_status == 'all' %}active{% endif %}">All ({{ total_drafts }})</a>
+</div>
+
+<details class="card" {% if not drafts %}open{% endif %}>
+  <summary><strong>Write a LinkedIn Post</strong> <span class="muted">&mdash; grounded in your books and notes; respects your memory.md guardrails</span></summary>
+  <form method="post" action="/drafts/post" style="margin-top: 0.75rem;">
+    <div class="form-grid">
+      <div style="grid-column: span 2;">
+        <label for="post-topic">Topic *</label>
+        <input id="post-topic" name="topic" type="text" required maxlength="300" placeholder="Why most onboarding delays are a handoff problem, not a headcount problem">
+      </div>
+      <div style="grid-column: span 2;">
+        <label for="post-instr">Extra instructions (optional)</label>
+        <input id="post-instr" name="instructions" type="text" placeholder="Use a story from a recent project; end with a question">
+      </div>
+      <div><label class="checkbox-label"><input type="checkbox" name="use_llm" value="1" checked> Use local LLM</label></div>
+      <div><button type="submit" class="btn btn-primary">Draft Post</button></div>
+    </div>
+  </form>
+</details>
+
+{% if drafts %}
+  {% for item in drafts %}
+    {% set draft = item.draft %}
+    <article class="card">
+      <div class="page-header" style="margin-bottom: 0.4rem;">
+        <div>
+          <strong>Draft #{{ draft.id }}</strong>
+          <span class="badge">{{ draft.draft_type.value }}</span>
+          <span class="badge {% if draft.status.value == 'Pending Approval' %}badge-warn{% elif draft.status.value == 'Approved' %}badge-ok{% elif draft.status.value == 'Sent' %}badge-sent{% else %}badge-high{% endif %}">{{ draft.status.value }}</span>
+          <span class="muted">
+            {% if item.lead %}&middot; <a href="/crm/{{ item.lead.id }}">{{ item.lead.name }}{% if item.lead.company %} ({{ item.lead.company }}){% endif %}</a>{% elif draft.lead_id %}&middot; Lead #{{ draft.lead_id }}{% else %}&middot; General{% endif %}
+            &middot; {{ draft.created_at | ts }}
+          </span>
+          {% if draft.subject %}<div style="margin-top: 0.25rem;"><strong>Subject:</strong> {{ draft.subject }}</div>{% endif %}
+        </div>
+        <div class="actions">
+          {% if draft.status.value == 'Pending Approval' %}
+            <form method="post" action="/drafts/{{ draft.id }}/approve"><button type="submit" class="btn btn-approve">Approve</button></form>
+            <form method="post" action="/drafts/{{ draft.id }}/reject"><button type="submit" class="btn btn-reject">Reject</button></form>
+          {% elif draft.status.value == 'Approved' %}
+            <button
+              type="button"
+              class="btn"
+              data-copy-target="draft-body-{{ draft.id }}"
+            >Copy</button>
+            <form class="inline-form" method="post" action="/drafts/{{ draft.id }}/send">
+              {% if item.lead %}
+              <select name="channel" aria-label="Sent via">
+                {% for ch in channels %}<option value="{{ ch.value }}" {% if ch.value == item.default_channel %}selected{% endif %}>{{ ch.value }}</option>{% endfor %}
+              </select>
+              {% endif %}
+              <button type="submit" class="btn btn-primary">Mark Sent</button>
+            </form>
+          {% elif draft.status.value == 'Rejected' %}
+            <form method="post" action="/drafts/{{ draft.id }}/restore"><button type="submit" class="btn">Restore to Pending</button></form>
+          {% endif %}
+          <form method="post" action="/drafts/{{ draft.id }}/delete" data-confirm="Delete this item? It can be restored from Recently deleted for 30 days, then it is permanently deleted.">
+            <button type="submit" class="btn btn-sm btn-delete">Delete</button>
+          </form>
+        </div>
+      </div>
+
+      <pre class="draft-body" id="draft-body-{{ draft.id }}">{{ draft.body }}</pre>
+
+      {% if draft.status.value in ['Pending Approval', 'Approved'] %}
+      <details class="edit-details">
+        <summary class="btn btn-sm">Edit text</summary>
+        <form class="edit-panel" method="post" action="/drafts/{{ draft.id }}/edit">
+          <label>Subject</label>
+          <input name="subject" type="text" value="{{ draft.subject or '' }}">
+          <label>Body</label>
+          <textarea class="draft-edit" name="body" required>{{ draft.body }}</textarea>
+          <button type="submit" class="btn btn-sm btn-primary">Save Text</button>
+        </form>
+      </details>
+      {% endif %}
+
+      {% if item.citations %}
+        <div class="muted">
+          <strong>Citations:</strong>
+          {% for cite in item.citations %}
+            {{ cite.title or cite.file_path }}{% if cite.page_number %} p.{{ cite.page_number }}{% endif %}{% if not loop.last %}; {% endif %}
+          {% endfor %}
+        </div>
+      {% endif %}
+    </article>
+  {% endfor %}
+{% else %}
+  <section class="card"><p class="muted">No drafts found for this filter.</p></section>
+{% endif %}
+
+<section class="card" id="snippets">
+  <h2>Snippets ({{ snippets | length }})</h2>
+  <p class="muted">Reusable text such as your intro, a case-study line or a call-to-action. Copy one into a message, or pick it under <em>Draft a Message</em> on a lead's page so the draft includes it.</p>
+  {% if snippets %}
+    <ul class="list-clean">
+      {% for sn in snippets %}
+        <li class="snippet">
+          <strong>{{ sn.title }}</strong>
+          <pre class="draft-body" id="snippet-body-{{ sn.id }}">{{ sn.body }}</pre>
+          <button type="button" class="btn btn-sm" data-copy-target="snippet-body-{{ sn.id }}">Copy</button>
+          <details class="edit-details">
+            <summary class="btn btn-sm">Edit</summary>
+            <form method="post" action="/snippets/{{ sn.id }}/edit" class="edit-panel">
+              <label>Title</label><input name="title" type="text" required maxlength="200" value="{{ sn.title }}">
+              <label>Text</label><textarea name="body" rows="3" required maxlength="4000">{{ sn.body }}</textarea>
+              <button type="submit" class="btn btn-sm btn-primary">Save</button>
+            </form>
+          </details>
+          <form class="inline-form" method="post" action="/snippets/{{ sn.id }}/delete" data-confirm="Delete this snippet?">
+            <button type="submit" class="btn btn-sm btn-delete">Delete</button>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  <form method="post" action="/snippets">
+    <div class="form-grid">
+      <div><label for="sn-title">Title *</label><input id="sn-title" name="title" type="text" required maxlength="200" placeholder="Case study one-liner"></div>
+      <div style="grid-column: span 2;"><label for="sn-body">Text *</label><textarea id="sn-body" name="body" rows="2" required maxlength="4000" placeholder="We cut month-end reporting from five days to one by automating the data pulls."></textarea></div>
+      <div><button type="submit" class="btn">Save Snippet</button></div>
+    </div>
+  </form>
+</section>
+
+{% set trash_next = '/drafts' %}
+{% include "_trash.html" %}
+{% endblock %}

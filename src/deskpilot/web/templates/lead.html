@@ -1,0 +1,300 @@
+{% extends "base.html" %}
+{% block title %}{{ lead.name }} — DeskPilot{% endblock %}
+{% block content %}
+{% set back = '/crm/' ~ lead.id %}
+<div class="page-header">
+  <div>
+    <p class="muted" style="margin:0;"><a href="/crm">&larr; Mini CRM</a></p>
+    <h1>{{ lead.name }} <span class="badge">{{ lead.stage.value }}</span>{% if lead.offer %} <span class="badge">{{ lead.offer.value }}</span>{% endif %}</h1>
+    <p class="subtitle">{{ lead.role or '' }}{% if lead.role and lead.company %} &middot; {% endif %}{{ lead.company or '' }}</p>
+  </div>
+  <div class="actions">
+    <form class="inline-form" method="post" action="/crm/leads/{{ lead.id }}/stage" id="stage">
+      <input type="hidden" name="next_url" value="{{ back }}">
+      <select name="stage" aria-label="Stage">
+        {% for stage in stages %}<option value="{{ stage.value }}" {% if (ask_lost and stage.value == 'Lost') or (not ask_lost and stage.value == lead.stage.value) %}selected{% endif %}>{{ stage.value }}</option>{% endfor %}
+      </select>
+      <input name="lost_reason" type="text" list="lost-reasons" maxlength="500" placeholder="Lost reason" title="Required when moving to Lost"
+             value="{{ lead.lost_reason or '' }}" aria-label="Lost reason" style="max-width: 14rem;" {% if ask_lost %}autofocus{% endif %}>
+      <datalist id="lost-reasons">{% for r in lost_reasons %}<option value="{{ r }}">{% endfor %}</datalist>
+      <button type="submit" class="btn btn-sm">Move</button>
+    </form>
+  </div>
+</div>
+
+<div class="rec {% if recommendation.urgent %}urgent{% endif %}">
+  <span class="muted">Recommended next action{% if recommendation.due %} &middot; due {{ recommendation.due }}{% endif %}:</span>
+  <span class="rec-action">{{ recommendation.action }}</span>
+  <div class="muted">{{ recommendation.reason }}</div>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Summary</h2>
+    <dl class="detail-grid">
+      <dt>Email</dt><dd>{% if lead.email %}<a href="mailto:{{ lead.email }}">{{ lead.email }}</a>{% else %}—{% endif %}</dd>
+      <dt>LinkedIn</dt><dd>{% if lead.linkedin_url and lead.linkedin_url.lower().startswith(('http://', 'https://')) %}<a href="{{ lead.linkedin_url }}" target="_blank" rel="noopener noreferrer">{{ lead.linkedin_url }}</a>{% elif lead.linkedin_url %}{{ lead.linkedin_url }}{% else %}—{% endif %}</dd>
+      <dt>Source</dt><dd>{{ lead.source or '—' }}</dd>
+      <dt>Campaign</dt><dd>{% if campaign %}<a href="/crm?campaign={{ campaign.id }}">{{ campaign.name }}</a>{% else %}—{% endif %}</dd>
+      {% if lead.stage.value == 'Lost' %}<dt>Lost reason</dt><dd>{{ lead.lost_reason or '— (not recorded)' }}</dd>{% endif %}
+      <dt>Pain point</dt><dd>{{ lead.pain_point or '—' }}</dd>
+      <dt>Deal value</dt><dd>{{ lead.deal_value | money }}</dd>
+      <dt>Expected close</dt><dd>{{ lead.expected_close_date or '—' }}</dd>
+      <dt>Last contact</dt><dd>{{ lead.last_contact_at | ts }}</dd>
+      <dt>Next step</dt><dd>{{ lead.next_step or '—' }}</dd>
+      <dt>Next action</dt><dd>{% if lead.next_action_date %}<span class="{% if lead.next_action_date < today and lead.stage.value not in ['Closed', 'Lost'] %}overdue{% endif %}">{{ lead.next_action_date }}</span>{% else %}—{% endif %}</dd>
+      <dt>Added</dt><dd>{{ lead.created_at | ts }}</dd>
+    </dl>
+    {% if lead.notes %}<h3 style="font-size:0.95rem;">Notes</h3><pre class="draft-body">{{ lead.notes }}</pre>{% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Log Activity</h2>
+    <p class="muted">Logging updates <em>last contact</em> and schedules the next follow-up. The <em>context</em> sets the timing and next step (e.g. "deciding later" → check back in 4 weeks); left on <em>Detect</em>, it is guessed from your summary. Without a context: outbound +follow-up days, reply due today. A reply moves a <em>Connected</em> lead to <em>Replied</em>.</p>
+    <form method="post" action="/crm/{{ lead.id }}/touch">
+      <input type="hidden" name="next_url" value="{{ back }}">
+      <div class="form-grid" style="grid-template-columns: repeat(2, minmax(130px, 1fr));">
+        <div>
+          <label for="t-dir">What happened</label>
+          <select id="t-dir" name="direction">
+            <option value="outbound">I reached out (outbound)</option>
+            <option value="inbound">They replied / reached me (inbound)</option>
+          </select>
+        </div>
+        <div>
+          <label for="t-ch">Channel</label>
+          <select id="t-ch" name="channel">
+            {% for ch in channels %}<option value="{{ ch.value }}" {% if (lead.linkedin_url and ch.value == 'linkedin') or (not lead.linkedin_url and lead.email and ch.value == 'email') %}selected{% endif %}>{{ ch.value }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="t-date">Date (default today)</label>
+          <input id="t-date" name="occurred_on" type="date" max="{{ today }}">
+        </div>
+        <div>
+          <label for="t-next">Next follow-up (optional)</label>
+          <input id="t-next" name="next_action_date" type="date">
+        </div>
+        <div style="grid-column: 1 / -1;">
+          <label for="t-sum">Summary</label>
+          <input id="t-sum" name="summary" type="text" placeholder="Asked about pricing; wants a demo next week">
+        </div>
+        <div style="grid-column: 1 / -1;">
+          <label for="t-ctx">Context</label>
+          <select id="t-ctx" name="context">
+            <option value="">Detect from summary</option>
+            {% for value, label in contexts %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+          </select>
+        </div>
+        <div><button type="submit" class="btn btn-primary">Log</button></div>
+      </div>
+    </form>
+  </section>
+</div>
+
+<div class="grid-2">
+  <section class="card" id="qualify">
+    <h2>Qualification: {{ qualification.score }}/100 <span class="badge bucket-badge bucket-{{ qualification.bucket | lower | replace(' ', '-') }}">{{ qualification.bucket }}</span></h2>
+    <ul class="list-clean">
+      {% for reason in qualification.reasons %}<li>{{ reason }}</li>{% endfor %}
+    </ul>
+    <form method="post" action="/crm/{{ lead.id }}/qualify">
+      <div class="factor-grid">
+        {% for key, label, question in factors %}
+          {% set current = lead[key] %}
+          <div>
+            <label for="f-{{ key }}">{{ label }}</label>
+            <select id="f-{{ key }}" name="{{ key }}">
+              <option value="" {% if current is none %}selected{% endif %}>Unknown</option>
+              <option value="0" {% if current == 0 %}selected{% endif %}>No</option>
+              <option value="1" {% if current == 1 %}selected{% endif %}>Partly</option>
+              <option value="2" {% if current == 2 %}selected{% endif %}>Strong</option>
+            </select>
+            <p class="factor-help">{{ question }}</p>
+          </div>
+        {% endfor %}
+      </div>
+      <p class="muted">Engagement is computed from the history: {{ qualification.factors[-1].detail }}.</p>
+      <button type="submit" class="btn btn-primary btn-sm">Save Qualification</button>
+    </form>
+  </section>
+
+  <section class="card" id="research">
+    <h2>Account Research</h2>
+    <p class="muted">A brief built by your local model from this lead's record and history and your knowledge base. Facts must cite a source; anything uncited is shown as a hypothesis to verify. Reports start <em>unreviewed</em>.</p>
+    <form method="post" action="/crm/{{ lead.id }}/research" class="inline-form">
+      <label class="checkbox-label" title="Sends only the company name to the web search service">
+        <input type="checkbox" name="use_web" value="1" {% if not web_search_ready %}disabled{% endif %}>
+        Include web research{% if not web_search_ready %} (needs TAVILY_API_KEY){% else %} (sends only the company name){% endif %}
+      </label>
+      <label class="checkbox-label"><input type="checkbox" name="use_llm" value="1" checked> Use local LLM</label>
+      <button type="submit" class="btn btn-primary btn-sm">Research Account</button>
+    </form>
+    {% for r in reports[:5] %}
+      <div class="report {{ r.status.value }}">
+        <h3>Report #{{ r.id }} <span class="badge {% if r.status.value == 'reviewed' %}badge-ok{% elif r.status.value == 'rejected' %}badge-high{% else %}badge-warn{% endif %}">{{ r.status.value }}</span>
+          <span class="muted" style="font-weight: normal;">{{ r.created_at | ts }} &middot; {{ r.model }}{% if r.used_web %} &middot; with web{% endif %}</span></h3>
+        {% if r.summary %}<p>{{ r.summary }}</p>{% endif %}
+        {% if r.facts %}
+          <strong>Facts</strong>
+          <ul>{% for f in r.facts %}<li>{{ f.text }}{% for sid in f.source_ids %}{% set src = r.source(sid) %}<span class="src-tag" title="{{ src.title if src else sid }}{% if src and src.date %} ({{ src.date }}){% endif %}">{{ sid }}</span>{% endfor %}</li>{% endfor %}</ul>
+        {% endif %}
+        {% if r.hypotheses %}
+          <strong class="hypo">Hypotheses to verify</strong>
+          <ul>{% for h in r.hypotheses %}<li class="hypo">{{ h.text }}{% if h.basis %} <span class="muted">({{ h.basis }})</span>{% endif %}</li>{% endfor %}</ul>
+        {% endif %}
+        {% if r.questions %}
+          <strong>Questions to ask</strong>
+          <ul>{% for q in r.questions %}<li>{{ q }}</li>{% endfor %}</ul>
+        {% endif %}
+        {% if r.angle %}<p><strong>Angle:</strong> {{ r.angle }}</p>{% endif %}
+        <details>
+          <summary class="muted">Sources ({{ r.sources | length }})</summary>
+          <ul>
+            {% for src in r.sources %}
+              <li><span class="src-tag">{{ src.id }}</span> {{ src.title }}
+                {% if src.location and src.location.lower().startswith(('http://', 'https://')) %}&middot; <a href="{{ src.location }}" target="_blank" rel="noopener noreferrer">{{ src.location }}</a>{% elif src.location %}<span class="muted">&middot; {{ src.location }}</span>{% endif %}
+                {% if src.date %}<span class="muted">&middot; {{ src.date }}</span>{% endif %}</li>
+            {% endfor %}
+          </ul>
+        </details>
+        <form class="inline-form" method="post" action="/reports/{{ r.id }}/status">
+          {% if r.status.value != 'reviewed' %}<button type="submit" name="status" value="reviewed" class="btn btn-sm">Mark reviewed</button>{% endif %}
+          {% if r.status.value != 'rejected' %}<button type="submit" name="status" value="rejected" class="btn btn-sm">Reject</button>{% endif %}
+        </form>
+        <form class="inline-form" method="post" action="/reports/{{ r.id }}/delete" data-confirm="Delete this report?">
+          <button type="submit" class="btn btn-sm btn-delete">Delete</button>
+        </form>
+      </div>
+    {% endfor %}
+  </section>
+</div>
+
+<section class="card">
+  <h2>Draft a Message</h2>
+  <p class="muted">Drafts use this lead's details, recent history, your memory.md rules and matching excerpts from your knowledge base. Nothing is sent: the draft waits on the Drafts page for your review.</p>
+  <form method="post" action="/crm/{{ lead.id }}/draft">
+    <div class="form-grid">
+      <div>
+        <label for="d-type">Type</label>
+        <select id="d-type" name="draft_type">
+          {% for t in draft_types %}<option value="{{ t.value }}" {% if t.value == 'follow_up' %}selected{% endif %}>{{ {'linkedin_dm': 'LinkedIn message', 'email': 'Email', 'follow_up': 'Follow-up', 'call_script': 'Call script'}[t.value] }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="d-snippet">Include a snippet (optional)</label>
+        <select id="d-snippet" name="snippet_id">
+          <option value="">—</option>
+          {% for sn in snippets %}<option value="{{ sn.id }}">{{ sn.title }}</option>{% endfor %}
+        </select>
+      </div>
+      <div style="grid-column: span 2;">
+        <label for="d-instr">Extra instructions (optional)</label>
+        <input id="d-instr" name="instructions" type="text" placeholder="Mention the case study; suggest Tuesday or Wednesday">
+      </div>
+      <div>
+        <label class="checkbox-label"><input type="checkbox" name="use_llm" value="1" checked> Use local LLM</label>
+      </div>
+      <div><button type="submit" class="btn btn-primary">Create Draft</button></div>
+    </div>
+  </form>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>History ({{ touches | length }})</h2>
+    {% if touches %}
+      <ul class="timeline">
+        {% for t in touches %}
+          <li class="{{ t.direction.value }}">
+            <span class="badge {% if t.direction.value == 'inbound' %}badge-in{% else %}badge-out{% endif %}">{% if t.direction.value == 'inbound' %}← received{% else %}→ sent{% endif %}</span>
+            <span class="badge">{{ t.channel.value }}</span>
+            {% if t.context %}<span class="badge">{{ context_labels.get(t.context.value, t.context.value) }}</span>{% endif %}
+            <span class="muted">{{ t.occurred_at | ts }}</span>
+            {% if t.summary %}<div>{{ t.summary }}</div>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">No interactions logged yet. Mark a draft as Sent or log activity above.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Drafts ({{ drafts | length }})</h2>
+    {% if drafts %}
+      <ul class="list-clean">
+        {% for d in drafts %}
+          <li><a href="/drafts?status={{ d.status.value | urlencode }}">Draft #{{ d.id }}</a> <span class="badge">{{ d.draft_type.value }}</span> <span class="badge">{{ d.status.value }}</span> <span class="muted">{{ d.created_at | ts }}</span>{% if d.subject %}<div class="muted">{{ d.subject }}</div>{% endif %}</li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">No drafts for this lead.</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <h2>Edit Lead</h2>
+  <p class="muted">Clearing a field and saving removes its value.</p>
+  <form method="post" action="/crm/{{ lead.id }}/edit">
+    <input type="hidden" name="next_url" value="{{ back }}">
+    <div class="form-grid">
+      <div><label>Name *</label><input name="name" type="text" value="{{ lead.name }}" required></div>
+      <div><label>Company</label><input name="company" type="text" value="{{ lead.company or '' }}"></div>
+      <div><label>Role</label><input name="role" type="text" value="{{ lead.role or '' }}"></div>
+      <div><label>Email</label><input name="email" type="email" value="{{ lead.email or '' }}"></div>
+      <div><label>LinkedIn URL</label><input name="linkedin_url" type="url" value="{{ lead.linkedin_url or '' }}"></div>
+      <div><label>Source</label><input name="source" type="text" value="{{ lead.source or '' }}"></div>
+      <div>
+        <label>Offer</label>
+        <select name="offer">
+          <option value="">—</option>
+          {% for o in offers %}<option value="{{ o.value }}" {% if lead.offer and lead.offer.value == o.value %}selected{% endif %}>{{ o.value }}</option>{% endfor %}
+        </select>
+      </div>
+      <div><label>Deal Value</label><input name="deal_value" type="number" min="0" step="any" value="{{ lead.deal_value | plain_number }}"></div>
+      <div><label>Expected Close</label><input name="expected_close_date" type="date" value="{{ lead.expected_close_date or '' }}"></div>
+      <div><label>Pain Point</label><input name="pain_point" type="text" value="{{ lead.pain_point or '' }}"></div>
+      <div><label>Next Action Date</label><input name="next_action_date" type="date" value="{{ lead.next_action_date or '' }}"></div>
+      <div><label>Next Step</label><input name="next_step" type="text" maxlength="500" value="{{ lead.next_step or '' }}" placeholder="Send case study"></div>
+      <div>
+        <label>Campaign</label>
+        <select name="campaign_id">
+          <option value="">—</option>
+          {% for c in campaigns %}<option value="{{ c.id }}" {% if lead.campaign_id == c.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div style="grid-column: 1 / -1;"><label>Notes</label><textarea name="notes" rows="3">{{ lead.notes or '' }}</textarea></div>
+      <div><button type="submit" class="btn btn-primary">Save Changes</button></div>
+    </div>
+  </form>
+  <form class="inline-form" method="post" action="/crm/{{ lead.id }}/delete" data-confirm="Delete this lead, its drafts and its history? It can be restored from Recently deleted for 30 days, then it is permanently deleted." style="margin-top: 0.75rem;">
+    <button type="submit" class="btn btn-sm btn-delete">Delete Lead</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Merge a Duplicate</h2>
+  <p class="muted">Merging moves the other lead's history and drafts here, fills any empty fields on this lead, combines notes, and deletes the other lead (it stays in Recently deleted for 30 days, then is permanently deleted).</p>
+  {% if similar %}
+    <p>Possible duplicates:</p>
+    <ul class="list-clean">
+      {% for other in similar %}
+        <li>
+          <a href="/crm/{{ other.id }}">#{{ other.id }} {{ other.name }}</a>{% if other.company %} <span class="muted">{{ other.company }}</span>{% endif %}{% if other.email %} <span class="muted">{{ other.email }}</span>{% endif %}
+          <form class="inline-form" method="post" action="/crm/{{ lead.id }}/merge" data-confirm="Merge #{{ other.id }} into this lead?">
+            <input type="hidden" name="other_id" value="{{ other.id }}">
+            <button type="submit" class="btn btn-sm">Merge into this lead</button>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  <form class="inline-form" method="post" action="/crm/{{ lead.id }}/merge" data-confirm="Merge that lead into this one?">
+    <label for="m-other">Lead number to merge into this one</label>
+    <input id="m-other" name="other_id" type="text" inputmode="numeric" placeholder="e.g. 12" required style="max-width: 8rem;">
+    <button type="submit" class="btn btn-sm">Merge</button>
+  </form>
+</section>
+{% endblock %}

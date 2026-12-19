@@ -1,0 +1,209 @@
+{% extends "base.html" %}
+{% block title %}Morning Brief — DeskPilot{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Daily Sales Morning Brief</h1>
+    <p class="subtitle">{{ formatted_date }}{% if llm_brief %} &middot; Generated with local LLM at {{ llm_brief.generated_at }}{% else %} &middot; Deterministic offline view{% endif %}</p>
+  </div>
+  <div class="actions">
+    <form method="post" action="/brief/llm">
+      <button type="submit" class="btn btn-primary">Regenerate with Local LLM</button>
+    </form>
+    <form method="post" action="/brief/draft">
+      <button type="submit" class="btn" name="use_llm" value="">Queue Pending Draft</button>
+      <button type="submit" class="btn" name="use_llm" value="1" title="Write the draft with your local LLM">Queue Draft (LLM)</button>
+    </form>
+  </div>
+</div>
+
+{% if notice %}<p class="muted"><a href="/drafts">Review drafts &rarr;</a></p>{% endif %}
+
+<div class="kpi-grid">
+  <div class="kpi">
+    <div class="kpi-label">Calendar Today</div>
+    <div class="kpi-value">{{ brief.calendar_events | length }}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Due Follow-Ups</div>
+    <div class="kpi-value">{{ brief.due_followups | length }}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Stale Leads (5+ d)</div>
+    <div class="kpi-value">{{ brief.stale_leads | length }}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Pending Drafts</div>
+    <div class="kpi-value">{{ brief.pending_drafts | length }}</div>
+  </div>
+</div>
+
+{% if brief.meeting_prep %}
+<section class="card">
+  <h2>Meeting Prep &mdash; People Already in Your CRM</h2>
+  <div class="prep-grid">
+    {% for item in brief.meeting_prep %}
+      <div class="prep-card">
+        <div class="muted"><strong>{{ item.event | event_time }}</strong> &mdash; {{ item.event.summary }}</div>
+        <h3><a href="/crm/{{ item.lead.id }}">{{ item.lead.name }}</a>{% if item.lead.company %} <span class="muted">({{ item.lead.company }})</span>{% endif %} <span class="badge">{{ item.lead.stage.value }}</span></h3>
+        <dl class="detail-grid">
+          {% if item.lead.role %}<dt>Role</dt><dd>{{ item.lead.role }}</dd>{% endif %}
+          <dt>Pain point</dt><dd>{{ item.lead.pain_point or '—' }}</dd>
+          <dt>Next step</dt><dd>{{ item.lead.next_step or '—' }}</dd>
+          {% if item.lead.deal_value is not none %}<dt>Deal value</dt><dd>{{ item.lead.deal_value | money }}</dd>{% endif %}
+        </dl>
+        {% if item.lead.notes %}<p class="muted prep-notes">{{ item.lead.notes }}</p>{% endif %}
+        {% if item.recent_touches %}
+          <ul class="timeline">
+            {% for t in item.recent_touches %}
+              <li class="{{ t.direction.value }}"><span class="badge {% if t.direction.value == 'inbound' %}badge-in{% else %}badge-out{% endif %}">{% if t.direction.value == 'inbound' %}← received{% else %}→ sent{% endif %}</span> <span class="muted">{{ t.occurred_at | ts }}</span>{% if t.summary %} {{ t.summary }}{% endif %}</li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="muted">No interactions logged yet.</p>
+        {% endif %}
+        <form class="inline-form" method="post" action="/crm/{{ item.lead.id }}/draft">
+          <input type="hidden" name="draft_type" value="call_script">
+          <button type="submit" class="btn btn-sm" name="use_llm" value="">Call script</button>
+          <button type="submit" class="btn btn-sm" name="use_llm" value="1">Call script (LLM)</button>
+        </form>
+      </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if llm_brief %}
+<section class="card">
+  <h2>LLM Brief Output</h2>
+  <pre class="brief-output">{{ llm_brief.markdown }}</pre>
+</section>
+{% endif %}
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Today's Calendar</h2>
+    {% if brief.calendar_events %}
+      <ul class="list-clean">
+        {% for event in brief.calendar_events %}
+          <li>
+            <strong>{{ event | event_time }}</strong> &mdash; {{ event.summary }}{% for item in brief.meeting_prep if item.event == event %} <a class="badge" href="/crm/{{ item.lead.id }}">lead: {{ item.lead.name }}</a>{% endfor %}
+            {% if event.location %}<div class="muted">{{ event.location }}</div>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">No calendar events scheduled.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Due Follow-Ups</h2>
+    {% if brief.due_followups %}
+      <ul class="list-clean">
+        {% for lead in brief.due_followups %}
+          <li>
+            <a href="/crm/{{ lead.id }}"><strong>{{ lead.name }}</strong></a>{% if lead.company %} ({{ lead.company }}){% endif %}
+            <span class="badge">{{ lead.stage.value }}</span>
+            <div class="muted">
+              Due <span class="{% if lead.next_action_date < brief.as_of %}overdue{% endif %}">{{ lead.next_action_date }}</span>{% if lead.pain_point %} &middot; {{ lead.pain_point }}{% endif %}
+            </div>
+            {% set rec = brief.recommendations.get(lead.id) %}
+            {% if rec %}<div class="rec {% if rec.urgent %}urgent{% endif %}"><span class="rec-action">{{ rec.action }}</span><div class="muted">{{ rec.reason }}</div></div>
+            {% elif lead.next_step %}<div><strong>Next step:</strong> {{ lead.next_step }}</div>{% endif %}
+            <form class="inline-form" method="post" action="/crm/{{ lead.id }}/touch">
+              <input type="hidden" name="next_url" value="/">
+              <input type="hidden" name="direction" value="outbound">
+              <select name="channel" aria-label="Channel">
+                {% for ch in TouchChannel %}<option value="{{ ch.value }}" {% if (lead.linkedin_url and ch.value == 'linkedin') or (not lead.linkedin_url and lead.email and ch.value == 'email') %}selected{% endif %}>{{ ch.value }}</option>{% endfor %}
+              </select>
+              <button type="submit" class="btn btn-sm">Followed up</button>
+            </form>
+            <form class="inline-form" method="post" action="/crm/{{ lead.id }}/touch">
+              <input type="hidden" name="next_url" value="/">
+              <input type="hidden" name="direction" value="inbound">
+              <input type="hidden" name="channel" value="{% if lead.linkedin_url %}linkedin{% elif lead.email %}email{% else %}other{% endif %}">
+              <button type="submit" class="btn btn-sm btn-approve">They replied</button>
+            </form>
+            <form class="inline-form" method="post" action="/crm/{{ lead.id }}/edit">
+              <input type="hidden" name="next_url" value="/">
+              <input type="hidden" name="snooze" value="1">
+              <input type="hidden" name="next_action_date" value="{{ snooze_date }}">
+              <button type="submit" class="btn btn-sm" title="Move this follow-up to {{ snooze_date }}">Snooze 3d</button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">No follow-ups due.</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <h2>Focus Now ({{ brief.focus | length }})</h2>
+  {% if brief.focus %}
+    <p class="muted">Your highest-scoring active leads. Score and bucket come from the qualification on each lead page.</p>
+    <ul class="list-clean focus-list">
+      {% for item in brief.focus %}
+        <li>
+          <span class="score">{{ item.score }}</span>
+          <a href="/crm/{{ item.lead.id }}"><strong>{{ item.lead.name }}</strong></a>{% if item.lead.company %} ({{ item.lead.company }}){% endif %}
+          <span class="badge">{{ item.lead.stage.value }}</span>{% if item.lead.deal_value %} <span class="muted">{{ item.lead.deal_value | money }}</span>{% endif %}
+          <div class="muted">{{ item.reasons[:3] | join(' · ') }}</div>
+          <div class="rec {% if item.recommendation.urgent %}urgent{% endif %}"><span class="rec-action">{{ item.recommendation.action }}</span><div class="muted">{{ item.recommendation.reason }}</div></div>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">No lead is in the <em>Focus now</em> bucket yet. Open your active leads and fill in their qualification (company fit, problem fit, decision authority, opportunity); <a href="/crm?sort=score">see all by priority</a>.</p>
+  {% endif %}
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Stale Leads (5+ Days, No Follow-Up Scheduled)</h2>
+    {% if brief.stale_leads %}
+      <ul class="list-clean">
+        {% for lead in brief.stale_leads %}
+          <li>
+            <a href="/crm/{{ lead.id }}"><strong>{{ lead.name }}</strong></a>{% if lead.company %} ({{ lead.company }}){% endif %}
+            <span class="badge badge-warn">{{ lead.stage.value }}</span>
+            <div class="muted">Last contact: {{ (lead.last_contact_at or lead.created_at) | ts }}{% if not lead.last_contact_at %} (added, never contacted){% endif %}</div>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">No stale leads.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Local Knowledge Excerpts</h2>
+    {% if brief.citations %}
+      <ul class="list-clean">
+        {% for item in brief.citations %}
+          <li>
+            <strong>{{ item.title or item.file_path }}</strong>{% if item.page_number %} p.{{ item.page_number }}{% endif %}
+            <div class="muted">{{ item.snippet }}</div>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">No matching local excerpts found.</p>
+    {% endif %}
+  </section>
+</div>
+
+{% if brief.open_tasks %}
+<section class="card">
+  <h2>Open Tasks</h2>
+  <ul class="list-clean">
+    {% for task in brief.open_tasks[:8] %}
+      <li><strong>{{ task.title }}</strong> <span class="badge {% if task.priority.value == 'High' %}badge-high{% endif %}">{{ task.priority.value }}</span>{% if task.due_date %} <span class="muted">due <span class="{% if task.due_date < brief.as_of %}overdue{% endif %}">{{ task.due_date }}</span></span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% if brief.open_tasks | length > 8 %}<p class="muted"><a href="/tasks">All {{ brief.open_tasks | length }} open tasks &rarr;</a></p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

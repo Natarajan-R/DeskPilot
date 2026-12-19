@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {% block head_extra %}{% endblock %}
+  <title>{% block title %}DeskPilot{% endblock %}</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>DeskPilot</span>
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="/" class="{% if active_nav == 'brief' %}active{% endif %}">Morning Brief{% if nav and nav.due_followups %} <span class="nav-count" title="Follow-ups due">{{ nav.due_followups }}</span>{% endif %}</a>
+        <a href="/crm" class="{% if active_nav == 'crm' %}active{% endif %}">Mini CRM</a>
+        <a href="/campaigns" class="{% if active_nav == 'campaigns' %}active{% endif %}">Campaigns</a>
+        <a href="/drafts" class="{% if active_nav == 'drafts' %}active{% endif %}">Drafts{% if nav and (nav.pending_drafts + nav.approved_unsent) %} <span class="nav-count" title="{{ nav.pending_drafts }} to review, {{ nav.approved_unsent }} approved but not sent">{{ nav.pending_drafts + nav.approved_unsent }}</span>{% endif %}</a>
+        <a href="/tasks" class="{% if active_nav == 'tasks' %}active{% endif %}">Tasks{% if nav and nav.overdue_tasks %} <span class="nav-count nav-count-warn" title="Overdue tasks">{{ nav.overdue_tasks }}</span>{% endif %}</a>
+        <a href="/knowledge" class="{% if active_nav == 'knowledge' %}active{% endif %}">Knowledge</a>
+        <a href="/scorecard" class="{% if active_nav == 'scorecard' %}active{% endif %}">Scorecard</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container" id="main-content">
+    {% if notice %}<div class="banner banner-ok" role="status">{{ notice }}</div>{% endif %}
+    {% if error %}<div class="banner banner-error" role="alert">{{ error }}</div>{% endif %}
+    {% if warning %}<div class="banner banner-warn" role="alert">{{ warning }}</div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="footer">
+    Local-first &middot; 100% offline capable &middot; Bound to localhost
+    {% if backup_info %}&middot;
+      <span class="{{ 'backup-stale' if backup_info.stale else 'backup-ok' }}" title="{{ backup_info.directory }}">
+        {{ backup_info.describe() }}{% if backup_info.stale %} &mdash; run <code>deskpilot backup</code>{% endif %}
+      </span>
+    {% endif %}
+  </footer>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Campaigns — DeskPilot{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Campaigns</h1>
+    <p class="subtitle">Which outreach efforts actually produce qualified leads and revenue</p>
+  </div>
+</div>
+
+<section class="card">
+  <h2>Results by Campaign</h2>
+  <p class="muted">
+    <strong>Contacted</strong>: leads you messaged at least once. <strong>Reply rate</strong>: contacted leads that wrote back.
+    <strong>Qualified</strong>: reached Discovery, or in the <em>Focus now</em> bucket. <strong>Opportunities</strong>: reached Proposal or later.
+    <strong>Win rate</strong>: won &divide; (won + lost); open deals are not counted.
+  </p>
+  {% if metrics %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Campaign</th><th class="num">Leads</th><th class="num">Contacted</th><th>Reply rate</th>
+          <th class="num">Qualified</th><th class="num">Opportunities</th><th>Win rate</th>
+          <th class="num">Won value</th><th class="num">Open pipeline</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for m in metrics %}
+        <tr>
+          <td>
+            {% if m.campaign %}
+              <a href="/crm?campaign={{ m.campaign.id }}"><strong>{{ m.campaign.name }}</strong></a>
+              {% if m.campaign.offer %}<span class="badge">{{ m.campaign.offer.value }}</span>{% endif %}
+              <div class="muted">
+                {{ m.campaign.channel or '' }}{% if m.campaign.channel and (m.campaign.start_date or m.campaign.end_date) %} &middot; {% endif %}
+                {% if m.campaign.start_date or m.campaign.end_date %}{{ m.campaign.start_date or '…' }} → {{ m.campaign.end_date or 'ongoing' }}{% endif %}
+              </div>
+            {% else %}
+              <a href="/crm?campaign=none"><em>(No campaign)</em></a>
+            {% endif %}
+          </td>
+          <td class="num">{{ m.leads }}</td>
+          <td class="num">{{ m.contacted }}</td>
+          <td>{% if m.reply_rate is not none %}{{ '%.0f' % (m.reply_rate * 100) }}% <span class="muted">({{ m.replied }} of {{ m.contacted }})</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td class="num">{{ m.qualified }}</td>
+          <td class="num">{{ m.opportunities }}</td>
+          <td>{% if m.win_rate is not none %}{{ '%.0f' % (m.win_rate * 100) }}% <span class="muted">({{ m.won }} of {{ m.won + m.lost }})</span>{% else %}<span class="muted">— (none decided)</span>{% endif %}</td>
+          <td class="num">{{ m.won_value | money }}</td>
+          <td class="num">{{ m.open_pipeline | money }}</td>
+          <td class="num" style="white-space: nowrap;">
+            {% if m.campaign %}
+            <details class="edit-details">
+              <summary class="btn btn-sm">Edit</summary>
+              <form class="edit-panel" method="post" action="/campaigns/{{ m.campaign.id }}/edit">
+                <div class="form-grid" style="grid-template-columns: repeat(2, minmax(130px, 1fr));">
+                  <div style="grid-column: 1 / -1;"><label>Name</label><input name="name" required maxlength="120" value="{{ m.campaign.name }}"></div>
+                  <div><label>Channel</label><input name="channel" maxlength="60" value="{{ m.campaign.channel or '' }}"></div>
+                  <div><label>Offer</label>
+                    <select name="offer"><option value="">—</option>{% for o in offers %}<option value="{{ o.value }}" {% if m.campaign.offer and m.campaign.offer.value == o.value %}selected{% endif %}>{{ o.value }}</option>{% endfor %}</select>
+                  </div>
+                  <div><label>Start</label><input type="date" name="start_date" value="{{ m.campaign.start_date or '' }}"></div>
+                  <div><label>End</label><input type="date" name="end_date" value="{{ m.campaign.end_date or '' }}"></div>
+                  <div style="grid-column: 1 / -1;"><label>Notes</label><textarea name="notes" rows="2">{{ m.campaign.notes or '' }}</textarea></div>
+                  <div style="grid-column: 1 / -1;"><button type="submit" class="btn btn-sm btn-primary">Save</button></div>
+                </div>
+              </form>
+            </details>
+            <form class="inline-form" method="post" action="/campaigns/{{ m.campaign.id }}/delete" data-confirm="Delete this campaign? Its leads are kept, without a campaign.">
+              <button type="submit" class="btn btn-sm btn-delete">Delete</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="muted">No campaigns yet. Create one below, then assign leads on their pages or choose it when importing a CSV.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>New Campaign</h2>
+  <form method="post" action="/campaigns">
+    <div class="form-grid">
+      <div><label for="c-name">Name *</label><input id="c-name" name="name" required maxlength="120" placeholder="LinkedIn post series: onboarding tips" value="{{ form.name or '' }}"></div>
+      <div><label for="c-channel">Channel</label>
+        <input id="c-channel" name="channel" maxlength="60" list="channel-options" placeholder="LinkedIn" value="{{ form.channel or '' }}">
+        <datalist id="channel-options"><option value="LinkedIn posts"><option value="LinkedIn DMs"><option value="Email"><option value="Referrals"><option value="Event"><option value="Newsletter"><option value="Website"></datalist>
+      </div>
+      <div><label for="c-offer">Offer</label>
+        <select id="c-offer" name="offer"><option value="">—</option>{% for o in offers %}<option value="{{ o.value }}" {% if form.offer == o.value %}selected{% endif %}>{{ o.value }}</option>{% endfor %}</select>
+      </div>
+      <div><label for="c-start">Start</label><input id="c-start" type="date" name="start_date" value="{{ form.start_date or '' }}"></div>
+      <div><label for="c-end">End</label><input id="c-end" type="date" name="end_date" value="{{ form.end_date or '' }}"></div>
+      <div style="grid-column: 1 / -1;"><label for="c-notes">Notes</label><textarea id="c-notes" name="notes" rows="2">{{ form.notes or '' }}</textarea></div>
+      <div><button type="submit" class="btn btn-primary">Create Campaign</button></div>
+    </div>
+  </form>
+</section>
+{% endblock %}
