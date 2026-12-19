@@ -177,6 +177,18 @@ def test_footer_shows_backup_status(db_path: Path, tmp_path: Path, monkeypatch: 
     assert "No backup found yet" in page and "backup-stale" in page
 
 
+def test_footer_credits_author_without_network_calls(db_path: Path) -> None:
+    from deskpilot import __version__
+
+    client = TestClient(create_app(db_path=db_path, as_of=AS_OF, ics_paths=[]))
+    page = client.get("/tasks").text
+    assert f"DeskPilot v{__version__}" in page
+    assert "Natarajan Ramasamy" in page and "docs/AUTHOR.md" in page
+    # The credit is a plain link: it opens in a new tab and sends no referrer, and the page loads nothing from it.
+    assert 'rel="noopener noreferrer"' in page
+    assert "<script src=\"http" not in page and "<img src=\"http" not in page
+
+
 def test_notification_warns_when_backups_stop(db_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _, body = build_notification(db_path=db_path, ics_paths=[])
     assert "no backup" not in body

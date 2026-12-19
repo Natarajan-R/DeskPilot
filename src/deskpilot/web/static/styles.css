@@ -447,6 +447,8 @@ textarea {
 
 .footer .backup-stale { color: #b42318; font-weight: 600; }
 .footer .backup-ok { color: var(--muted); }
+.footer .footer-credit { margin-top: 0.35rem; }
+.footer .footer-credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
 .footer {
   max-width: 1120px;

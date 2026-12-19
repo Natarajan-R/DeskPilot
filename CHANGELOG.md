@@ -19,6 +19,7 @@ DeskPilot is designed, built and maintained by **Natarajan Ramasamy**, author of
 * **Author page** `docs/AUTHOR.md`: the author's bio, four books with Amazon (US) and code links, LinkedIn, Amazon author page and email.
 * **Author sections** in the README, the demo README, the User Guide (§8) and the Developer Guide (§19), each linking to the author page.
 * **Author metadata:** `CITATION.cff` (GitHub's "Cite this repository"), `authors` and project links in `pyproject.toml`, and the author's full name in `LICENSE`.
+* **Dashboard footer credit:** every page shows the DeskPilot version, the MIT license and a link to the author page. It is a plain link (new tab, no referrer); the dashboard still loads nothing from outside the machine.
 
 ## Unreleased — Hardening, Hybrid Search, CSP, CI & Modularization
 

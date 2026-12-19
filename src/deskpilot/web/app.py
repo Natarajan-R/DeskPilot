@@ -29,6 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from deskpilot import __version__
 from deskpilot.backup import export_all_json, last_backup_info
 from deskpilot.brief import DEFAULT_STALE_DAYS, generate_morning_brief
 from deskpilot.calendar_ics import format_event_time
@@ -195,6 +196,7 @@ def create_app(
     templates.env.filters["plain_number"] = _plain_number
     templates.env.globals["TouchChannel"] = TouchChannel
     templates.env.globals["TouchDirection"] = TouchDirection
+    templates.env.globals["deskpilot_version"] = __version__
 
     # --- helpers -------------------------------------------------------------------------
 
