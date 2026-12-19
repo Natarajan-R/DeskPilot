@@ -26,6 +26,7 @@ Version covered: **0.4.0** (schema version **5**).
 16. [Extending DeskPilot (recipes)](#16-extending-deskpilot-recipes)
 17. [Operations: deployment, automation, backup](#17-operations-deployment-automation-backup)
 18. [Known limitations and future work](#18-known-limitations-and-future-work)
+19. [About the author](#19-about-the-author)
 
 ---
 
@@ -1288,9 +1289,24 @@ All of this lives in `backup.py`; the CLI and web layer only call it.
 
 * **Single user, no authentication.** By design; see [§10](#10-security-model).
 * **Single process for flash and LLM-brief state.** Use one uvicorn worker.
-* **Keyword search only.** FTS5/BM25 without embeddings. Semantic search (e.g. `sqlite-vec` plus a local embedding model) would improve recall for paraphrased questions.
+* **Semantic search is opt-in and brute-force.** Keyword search (FTS5/BM25) is the default. With `DESKPILOT_EMBED_ENABLED=true` and `deskpilot embed`, `embeddings.py` stores float32 vectors in `doc_embeddings` and fuses both rankings with Reciprocal Rank Fusion. Similarity is computed in Python over all stored vectors, which is fine for a personal library; a vector index (e.g. `sqlite-vec`) would be needed for very large collections.
 * **No OCR** for scanned PDFs.
 * **No email or LinkedIn integration.** Sending stays manual by design. Logging replies is manual ("They replied"); mailbox ingestion would be a natural next lead source (§16.6).
 * **Enum changes need table rebuilds** because of SQL `CHECK` constraints.
 * **Templates are read from the source folder.** Editing templates while an old dashboard process runs can break pages that rely on new filters or context; restart the dashboard after every upgrade.
 * **CRM pagination and sorting are in Python** (it filters and then slices). This is fine for thousands of leads; move it to `LIMIT/OFFSET` if the list grows to tens of thousands.
+
+---
+
+## 19. About the author
+
+DeskPilot was designed and built by **Natarajan Ramasamy**, a software engineer and systems architect with more than 30 years in IT. He writes hands-on books on local-first AI that, like DeskPilot, run every example on your own machine:
+
+* *Enterprise AI Workflow Automation: Building Resilient Agentic Systems* ([code](https://github.com/Natarajan-R/auto-sre-graph))
+* *Building a Local AI Coding Agent: A Hands-On Guide to Building Autonomous, Offline Coding Agents* ([code](https://github.com/Natarajan-R/local-ai-coding-agent))
+* *Agentic AI — A Hands-On Guide: Building Production-Grade AI Agents from First Principles* ([code](https://github.com/Natarajan-R/agentic-ai-book))
+* *GraphRAG: Building an Intelligent Research Assistant with Knowledge Graphs* ([code](https://github.com/Natarajan-R/graphrag-book-code))
+
+[LinkedIn](https://www.linkedin.com/in/natarajan-ramasamy-7524a42/) · [Amazon author page](https://www.amazon.com/stores/author/B0H3T2MG83) · Full bio, book links and contact details: [About the Author](AUTHOR.md)
+
+Contributions are welcome: please open an issue on [GitHub](https://github.com/Natarajan-R/DeskPilot/issues) before starting a larger change.
