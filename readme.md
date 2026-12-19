@@ -105,6 +105,14 @@ See **[docs/USER_GUIDE.md](docs/USER_GUIDE.md)** for every command, route, and s
 
 ---
 
+## Author
+
+Built by **Natarajan Ramasamy**, software engineer, systems architect and author of four hands-on books on local-first AI (GraphRAG, agentic AI, local coding agents, enterprise agent workflows).
+
+[LinkedIn](https://www.linkedin.com/in/natarajan-ramasamy-7524a42/) · [Amazon author page](https://www.amazon.com/stores/author/B0H3T2MG83) · [natarajansr@gmail.com](mailto:natarajansr@gmail.com) · More about the author and the books: **[docs/AUTHOR.md](docs/AUTHOR.md)**
+
+---
+
 ## License
 
 MIT License.
