@@ -2,16 +2,22 @@
 
 All notable changes to **DeskPilot** after `v0.4.0` (`2b58656`) are documented here for reference.
 
+DeskPilot is designed, built and maintained by **Natarajan Ramasamy**, author of four hands-on books on local-first AI. See [docs/AUTHOR.md](docs/AUTHOR.md) for the full bio, books and contact details.
+
 ## Unreleased — Release preparation
 
 ### Fixes
 * **Browser form posts no longer blocked:** `Referrer-Policy: no-referrer` made Chrome send `Origin: null` on same-origin form posts, so the CSRF guard rejected every save in a real browser. The policy is now `same-origin` (nothing leaks cross-site; "back" links work again) and the guard trusts the browser-set `Sec-Fetch-Site: same-origin` before comparing `Origin`. Regression test added.
 * **"Deciding later" detection:** phrasings such as "revisit this after our Q1 budget review", "reconnect in the new year", "decide by end of March", "on hold until after our board meeting" and "touch base in two months" now schedule a long follow-up instead of a same-day reply.
 * **Neutral examples:** form placeholders, the fallback call-script questions and test fixtures use generic examples.
+* **User Guide:** the "Timestamps and time zones" paragraph had drifted to the end of the file; it is back under its heading.
+* **Developer Guide:** "Known limitations" no longer says search is keyword-only; it describes the opt-in semantic search and its brute-force similarity scan.
 
 ### Added
 * **`examples/demo`:** fictional demo data (invented studio, 14 invented leads, campaigns, eight weeks of history, knowledge base, today's calendar) and `run_demo.sh [--with-llm]` to start a populated dashboard on port 8790. Dates are relative to today.
-* **README screenshots** in `docs/images/`, taken from the demo data.
+* **README screenshots** in `docs/images/`, taken from the demo data, each with a small author band.
+* **Author page** `docs/AUTHOR.md`: the author's bio, four books with Amazon (US) and code links, LinkedIn, Amazon author page and email.
+* **Author sections** in the README, the demo README, the User Guide (§8) and the Developer Guide (§19), each linking to the author page.
 
 ## Unreleased — Hardening, Hybrid Search, CSP, CI & Modularization
 
