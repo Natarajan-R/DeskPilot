@@ -270,8 +270,10 @@ def test_crm_drafts_tasks_mutations_audit_and_scorecard(tmp_path: Path) -> None:
     assert done_res.status_code == 200
     assert list_tasks(db_path=db_path)[0].status == TaskStatus.DONE
 
-    # Scorecard reflects exact counts
-    scorecard = client.get("/scorecard?days=7")
+    # Scorecard reflects exact counts. The actions above were stamped with the real clock, so read
+    # the scorecard as of today rather than the pinned demo date (otherwise it fails from 2026-12-20).
+    live = TestClient(create_app(db_path=db_path, ics_paths=[ics_path]))
+    scorecard = live.get("/scorecard?days=7")
     assert scorecard.status_code == 200
     assert "<td>Replied</td><td class=\"num\">1</td>" in scorecard.text
     assert "<td>Approved</td><td class=\"num\">1</td>" in scorecard.text

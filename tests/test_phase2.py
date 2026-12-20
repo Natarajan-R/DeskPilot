@@ -253,15 +253,14 @@ def test_search_router_local_cache_and_miss(tmp_path: Path, db_path: Path) -> No
     assert cache_res.cache_entry is not None
     assert "49 per seat" in cache_res.cache_entry.summary
 
-    # 3. Miss when cached entry is expired
+    # 3. An expired cache entry is never used; the router falls back to partial local matches
     expired_res = search_router(
         "competitor seat pricing 2026",
         now=base_time + timedelta(days=8),
         db_path=db_path,
     )
-    assert expired_res.source == "miss"
-    assert expired_res.local_results == []
     assert expired_res.cache_entry is None
+    assert expired_res.source == "local" and expired_res.local_results
 
     # 4. Miss for completely unknown query
     miss_res = search_router("quantum widgets", now=base_time, db_path=db_path)

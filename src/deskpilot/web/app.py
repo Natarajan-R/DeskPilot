@@ -107,6 +107,7 @@ from deskpilot.web.helpers import (
     display_ts as _display_ts,
     env_flag as _env_flag,
     form_value as _form_value,
+    ask_answer_html,
     friendly_error,
     money as _money,
     parse_citations as _parse_citations,
@@ -117,6 +118,7 @@ from deskpilot.web.helpers import (
 )
 from deskpilot.web.routes import (
     WebContext,
+    build_ask_router,
     build_campaigns_router,
     build_knowledge_router,
     build_scorecard_router,
@@ -197,6 +199,7 @@ def create_app(
     templates.env.globals["TouchChannel"] = TouchChannel
     templates.env.globals["TouchDirection"] = TouchDirection
     templates.env.globals["deskpilot_version"] = __version__
+    templates.env.globals["ask_answer_html"] = ask_answer_html
 
     # --- helpers -------------------------------------------------------------------------
 
@@ -1069,5 +1072,6 @@ def create_app(
     app.include_router(build_knowledge_router(ctx))
     app.include_router(build_scorecard_router(ctx))
     app.include_router(build_campaigns_router(ctx))
+    app.include_router(build_ask_router(ctx))
 
     return app

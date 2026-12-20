@@ -168,10 +168,24 @@ def embed(
     db: DbOption = None,
 ) -> None:
     """Build optional local vector embeddings for hybrid semantic search."""
+    import time
+
     from deskpilot.embeddings import EmbeddingError, index_embeddings
 
+    started = time.monotonic()
+    last_report = [0.0]
+
+    def progress(done: int, total: int) -> None:
+        now = time.monotonic()
+        if done < total and now - last_report[0] < 30:
+            return
+        last_report[0] = now
+        rate = done / max(now - started, 1e-6)
+        eta_min = (total - done) / rate / 60 if rate > 0 else 0.0
+        typer.echo(f"  {done}/{total} ({done * 100 // max(total, 1)}%) · {rate:.0f}/s · ~{eta_min:.0f} min left", err=True)
+
     try:
-        summary = index_embeddings(batch_size=batch_size, force=force, db_path=db)
+        summary = index_embeddings(batch_size=batch_size, force=force, db_path=db, on_progress=progress)
     except (EmbeddingError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -180,6 +194,77 @@ def embed(
         f"Model: {summary.model} | Embedded: {summary.embedded} | "
         f"Skipped: {summary.skipped} | Dims: {summary.dims or 'n/a'}"
     )
+
+
+@app.command()
+def ask(
+    question: Annotated[
+        str | None, typer.Argument(help="Your question. Leave out to start an interactive session.")
+    ] = None,
+    no_general: Annotated[
+        bool, typer.Option("--no-general", help="Answer only from your library, never from the model's own knowledge.")
+    ] = False,
+    web: Annotated[bool, typer.Option("--web", help="Also search the web (needs TAVILY_API_KEY).")] = False,
+    conversation: Annotated[
+        int | None, typer.Option("--conversation", "-c", help="Continue a saved conversation by its number.")
+    ] = None,
+    top_k: Annotated[int, typer.Option("--top-k", min=1, max=30, help="Passages to give the model.")] = 10,
+    db: DbOption = None,
+) -> None:
+    """Ask your library: answers from your books with citations (saved, local only)."""
+    from deskpilot.ask import ask as ask_library
+    from deskpilot.db import init_db
+
+    init_db(db)
+
+    def answer_one(text: str, conv_id: int | None) -> int:
+        typer.echo("Thinking…", err=True)
+        try:
+            result = ask_library(
+                text, conversation_id=conv_id, allow_general=not no_general, include_web=web, top_k=top_k, db_path=db
+            )
+        except ValueError as exc:
+            typer.echo(f"Error: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+        labels = {
+            "library": "From your library",
+            "partial": "Your library + general knowledge",
+            "general": "General knowledge (not from your library)",
+            "none": "Not covered by your library",
+            "error": "Model error",
+        }
+        typer.echo(f"\n[{labels[result.grounding]}]\n")
+        typer.echo(result.answer)
+        cited = [s for s in result.sources if s.cited]
+        if cited:
+            typer.echo("\nSources:")
+            for source in cited:
+                where = source.url if source.kind == "web" else source.label
+                typer.echo(f"  [{source.ref}] {where}")
+        elif result.grounding == "error" and result.sources:
+            typer.echo("\nMost relevant passages:")
+            for source in result.sources[:5]:
+                typer.echo(f"  [{source.ref}] {source.label}")
+        if result.warning:
+            typer.echo(f"\nNote: {result.warning}", err=True)
+        typer.echo(f"\n(conversation {result.conversation_id})", err=True)
+        return result.conversation_id
+
+    if question:
+        answer_one(question, conversation)
+        return
+
+    typer.echo("Ask your library. Empty line or 'exit' to quit.", err=True)
+    conv_id = conversation
+    while True:
+        try:
+            text = input("\nYou: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            typer.echo("", err=True)
+            break
+        if not text or text.lower() in ("exit", "quit"):
+            break
+        conv_id = answer_one(text, conv_id)
 
 
 @app.command()

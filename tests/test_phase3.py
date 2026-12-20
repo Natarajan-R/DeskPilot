@@ -456,8 +456,9 @@ def test_brief_uses_any_match_mode_while_router_keeps_all(
     assert brief.citations[0]["title"] == "Onboarding Playbook"
     assert brief.citations[0]["page_number"] == 1
 
-    # search_router stays strict ("all") so partial matches do not shadow the query cache
+    # With no cached web result, the router falls back to the closest partial local matches
+    # (questions rarely contain every word of a passage); exact matches and the cache still come first.
     router_res = search_router(pain_point, db_path=db_path)
-    assert router_res.source == "miss"
-    assert router_res.local_results == []
+    assert router_res.source == "local"
+    assert router_res.local_results[0].title == "Onboarding Playbook"
 

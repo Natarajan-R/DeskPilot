@@ -10,6 +10,18 @@
     var message = form.getAttribute("data-confirm");
     if (message && !window.confirm(message)) {
       event.preventDefault();
+      return;
+    }
+    var busy = form.getAttribute("data-busy");
+    if (busy) {
+      var buttons = form.querySelectorAll("button[type=submit]");
+      window.setTimeout(function () {
+        for (var i = 0; i < buttons.length; i++) {
+          buttons[i].disabled = true;
+          buttons[i].classList.add("is-busy");
+          buttons[i].textContent = busy;
+        }
+      }, 0);
     }
   });
 

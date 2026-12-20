@@ -17,6 +17,7 @@ import urllib.request
 from array import array
 from collections.abc import Sequence
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict
@@ -52,6 +53,25 @@ class EmbeddingClient(Protocol):
     def embed(self, texts: list[str]) -> list[list[float]]:
         """Return one embedding vector per input text, in the same order."""
         ...
+
+
+def embedding_prefixes(model: str) -> tuple[str, str]:
+    """Return the (document, query) task prefixes the embedding model expects.
+
+    ``nomic-embed-text`` is trained with ``search_document:`` / ``search_query:`` prefixes and
+    retrieves noticeably worse without them. Override with ``DESKPILOT_EMBED_DOC_PREFIX`` and
+    ``DESKPILOT_EMBED_QUERY_PREFIX`` (set them to an empty string to disable).
+    """
+    doc_env = os.getenv("DESKPILOT_EMBED_DOC_PREFIX")
+    query_env = os.getenv("DESKPILOT_EMBED_QUERY_PREFIX")
+    if "nomic" in model.lower():
+        default_doc, default_query = "search_document: ", "search_query: "
+    else:
+        default_doc, default_query = "", ""
+    return (
+        doc_env if doc_env is not None else default_doc,
+        query_env if query_env is not None else default_query,
+    )
 
 
 def embed_enabled() -> bool:
@@ -161,8 +181,13 @@ def index_embeddings(
     batch_size: int = 32,
     force: bool = False,
     db_path: str | Path | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
 ) -> EmbeddingSummary:
-    """Compute and store missing chunk embeddings in ``doc_embeddings``."""
+    """Compute and store missing chunk embeddings in ``doc_embeddings``.
+
+    Each batch is committed as it completes, so an interrupted run resumes where it stopped.
+    ``on_progress(done, total)`` is called after every batch.
+    """
     if batch_size < 1:
         raise ValueError("batch_size must be >= 1")
     client = embedder if embedder is not None else LocalEmbeddingClient()
@@ -188,9 +213,10 @@ def index_embeddings(
             skipped = max(0, total - len(rows))
 
     summary = EmbeddingSummary(model=client.model, skipped=skipped)
+    doc_prefix, _ = embedding_prefixes(client.model)
     for start in range(0, len(rows), batch_size):
         batch = rows[start : start + batch_size]
-        texts = [row["chunk_text"] for row in batch]
+        texts = [doc_prefix + row["chunk_text"] for row in batch]
         vectors = client.embed(texts)
         now = utc_now_iso()
         with get_connection(db_path) as conn:
@@ -210,6 +236,8 @@ def index_embeddings(
                     (int(row["id"]), client.model, dims, pack_vector(vec), now),
                 )
                 summary.embedded += 1
+        if on_progress is not None:
+            on_progress(summary.embedded, len(rows))
 
     with get_connection(db_path) as conn:
         write_audit_log(
@@ -225,6 +253,59 @@ def index_embeddings(
     return summary
 
 
+_VECTOR_CACHE: dict[tuple[str, str], tuple[tuple[int, str], Any, Any, Any]] = {}
+
+
+def _load_matrix(conn: Any, db_key: str, model: str, dims: int) -> tuple[Any, Any, Any] | None:
+    """Return (chunk_ids, doc_types, unit-normalised float32 matrix), cached per DB and model.
+
+    The cache is refreshed whenever the number of stored vectors or the newest timestamp changes,
+    so new embeddings are picked up without restarting the dashboard.
+    """
+    import numpy as np
+
+    sig_row = conn.execute(
+        "SELECT COUNT(*), COALESCE(MAX(created_at), '') FROM doc_embeddings WHERE model = ? AND dims = ?",
+        (model, dims),
+    ).fetchone()
+    signature = (int(sig_row[0]), str(sig_row[1]))
+    if signature[0] == 0:
+        return None
+    cached = _VECTOR_CACHE.get((db_key, model))
+    if cached is not None and cached[0] == signature:
+        return cached[1], cached[2], cached[3]
+
+    rows = conn.execute(
+        """
+        SELECT e.chunk_id, d.doc_type, e.vector
+        FROM doc_embeddings e
+        JOIN doc_chunks c ON c.id = e.chunk_id
+        JOIN documents d ON d.id = c.document_id
+        WHERE e.model = ? AND e.dims = ?
+        ORDER BY e.chunk_id
+        """,
+        (model, dims),
+    ).fetchall()
+    if not rows:
+        return None
+    ids = np.fromiter((int(r[0]) for r in rows), dtype=np.int64, count=len(rows))
+    doc_types = np.array([r[1] or "" for r in rows], dtype=object)
+    matrix = np.frombuffer(b"".join(bytes(r[2]) for r in rows), dtype="<f4").reshape(len(rows), dims)
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    norms[norms == 0] = 1.0
+    matrix = (matrix / norms).astype(np.float32, copy=False)
+    _VECTOR_CACHE[(db_key, model)] = (signature, ids, doc_types, matrix)
+    return ids, doc_types, matrix
+
+
+def _numpy_available() -> bool:
+    try:
+        import numpy  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def search_semantic_chunks(
     query: str,
     *,
@@ -233,67 +314,118 @@ def search_semantic_chunks(
     embedder: EmbeddingClient | None = None,
     db_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Return top-k chunk rows ranked by cosine similarity for ``query``."""
+    """Return top-k chunk rows ranked by cosine similarity for ``query``.
+
+    With numpy installed, all vectors are held in one in-memory matrix and scored in a single
+    matrix product (well under a second for hundreds of thousands of passages). Without numpy it
+    falls back to a pure-Python scan, which is fine for small libraries.
+    """
     if top_k < 1 or not query.strip():
         return []
     client = embedder if embedder is not None else LocalEmbeddingClient()
+    _, query_prefix = embedding_prefixes(client.model)
+    wanted_type = DocumentType(doc_type).value if doc_type is not None else None
 
+    with get_connection(db_path) as conn:
+        dims_row = conn.execute(
+            "SELECT dims FROM doc_embeddings WHERE model = ? LIMIT 1", (client.model,)
+        ).fetchone()
+    if dims_row is None:
+        return []
+
+    query_vec = client.embed([query_prefix + query.strip()])[0]
+    if len(query_vec) != int(dims_row[0]):
+        return []
+
+    if _numpy_available():
+        return _search_numpy(query_vec, top_k, wanted_type, client.model, db_path)
+    return _search_python(query_vec, top_k, wanted_type, client.model, db_path)
+
+
+def _hit_rows(conn: Any, chunk_ids: list[int]) -> dict[int, Any]:
+    if not chunk_ids:
+        return {}
+    marks = ",".join("?" for _ in chunk_ids)
+    rows = conn.execute(
+        f"""
+        SELECT c.id AS chunk_id, d.id AS document_id, d.title AS title, d.file_path AS file_path,
+               d.doc_type AS doc_type, c.page_number AS page_number, c.chunk_text AS chunk_text
+        FROM doc_chunks c JOIN documents d ON d.id = c.document_id
+        WHERE c.id IN ({marks})
+        """,
+        chunk_ids,
+    ).fetchall()
+    return {int(row["chunk_id"]): row for row in rows}
+
+
+def _as_hit(row: Any, score: float) -> dict[str, Any]:
+    snippet_text = row["chunk_text"][:240]
+    if len(row["chunk_text"]) > 240:
+        snippet_text += "..."
+    return {
+        "chunk_id": int(row["chunk_id"]),
+        "document_id": int(row["document_id"]),
+        "title": row["title"],
+        "file_path": row["file_path"],
+        "doc_type": row["doc_type"],
+        "page_number": row["page_number"],
+        "snippet": snippet_text,
+        "score": round(score, 6),
+    }
+
+
+def _search_numpy(
+    query_vec: list[float], top_k: int, wanted_type: str | None, model: str, db_path: str | Path | None
+) -> list[dict[str, Any]]:
+    import numpy as np
+
+    with get_connection(db_path) as conn:
+        db_key = str(conn.execute("PRAGMA database_list").fetchone()[2])
+        loaded = _load_matrix(conn, db_key, model, len(query_vec))
+        if loaded is None:
+            return []
+        ids, doc_types, matrix = loaded
+        q = np.asarray(query_vec, dtype=np.float32)
+        norm = float(np.linalg.norm(q))
+        if norm == 0.0:
+            return []
+        scores = matrix @ (q / norm)
+        if wanted_type is not None:
+            scores = np.where(doc_types == wanted_type, scores, -1.0)
+        count = min(top_k, len(scores))
+        top = np.argpartition(-scores, count - 1)[:count]
+        top = top[np.lexsort((ids[top], -scores[top]))]
+        picked = [(int(ids[i]), float(scores[i])) for i in top if scores[i] > 0.0]
+        rows = _hit_rows(conn, [cid for cid, _ in picked])
+    return [_as_hit(rows[cid], score) for cid, score in picked if cid in rows]
+
+
+def _search_python(
+    query_vec: list[float], top_k: int, wanted_type: str | None, model: str, db_path: str | Path | None
+) -> list[dict[str, Any]]:
     sql = """
-        SELECT
-            c.id AS chunk_id,
-            d.id AS document_id,
-            d.title AS title,
-            d.file_path AS file_path,
-            d.doc_type AS doc_type,
-            c.page_number AS page_number,
-            c.chunk_text AS chunk_text,
-            e.vector AS vector,
-            e.dims AS dims
+        SELECT e.chunk_id AS chunk_id, d.doc_type AS doc_type, e.vector AS vector, e.dims AS dims
         FROM doc_embeddings e
         JOIN doc_chunks c ON c.id = e.chunk_id
         JOIN documents d ON d.id = c.document_id
         WHERE e.model = ?
     """
-    params: list[Any] = [client.model]
-    if doc_type is not None:
+    params: list[Any] = [model]
+    if wanted_type is not None:
         sql += " AND d.doc_type = ?"
-        params.append(DocumentType(doc_type).value)
-
+        params.append(wanted_type)
     with get_connection(db_path) as conn:
-        rows = conn.execute(sql, params).fetchall()
-    if not rows:
-        return []
-
-    query_vec = client.embed([query.strip()])[0]
-    scored: list[tuple[float, int, dict[str, Any]]] = []
-    for row in rows:
-        if int(row["dims"]) != len(query_vec):
-            continue
-        vec = unpack_vector(row["vector"])
-        score = cosine_similarity(query_vec, vec)
-        if score <= 0.0:
-            continue
-        snippet_text = row["chunk_text"][:240]
-        if len(row["chunk_text"]) > 240:
-            snippet_text += "..."
-        scored.append(
-            (
-                score,
-                int(row["chunk_id"]),
-                {
-                    "chunk_id": int(row["chunk_id"]),
-                    "document_id": int(row["document_id"]),
-                    "title": row["title"],
-                    "file_path": row["file_path"],
-                    "doc_type": row["doc_type"],
-                    "page_number": row["page_number"],
-                    "snippet": snippet_text,
-                    "score": round(score, 6),
-                },
-            )
-        )
-    scored.sort(key=lambda item: (-item[0], item[1]))
-    return [item[2] for item in scored[:top_k]]
+        scored: list[tuple[float, int]] = []
+        for row in conn.execute(sql, params):
+            if int(row["dims"]) != len(query_vec):
+                continue
+            score = cosine_similarity(query_vec, unpack_vector(row["vector"]))
+            if score > 0.0:
+                scored.append((score, int(row["chunk_id"])))
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        picked = scored[:top_k]
+        rows = _hit_rows(conn, [cid for _, cid in picked])
+    return [_as_hit(rows[cid], score) for score, cid in picked if cid in rows]
 
 
 def rrf_fuse(

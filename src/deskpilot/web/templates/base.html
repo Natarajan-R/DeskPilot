@@ -20,6 +20,7 @@
         <a href="/campaigns" class="{% if active_nav == 'campaigns' %}active{% endif %}">Campaigns</a>
         <a href="/drafts" class="{% if active_nav == 'drafts' %}active{% endif %}">Drafts{% if nav and (nav.pending_drafts + nav.approved_unsent) %} <span class="nav-count" title="{{ nav.pending_drafts }} to review, {{ nav.approved_unsent }} approved but not sent">{{ nav.pending_drafts + nav.approved_unsent }}</span>{% endif %}</a>
         <a href="/tasks" class="{% if active_nav == 'tasks' %}active{% endif %}">Tasks{% if nav and nav.overdue_tasks %} <span class="nav-count nav-count-warn" title="Overdue tasks">{{ nav.overdue_tasks }}</span>{% endif %}</a>
+        <a href="/ask" class="{% if active_nav == 'ask' %}active{% endif %}">Ask</a>
         <a href="/knowledge" class="{% if active_nav == 'knowledge' %}active{% endif %}">Knowledge</a>
         <a href="/scorecard" class="{% if active_nav == 'scorecard' %}active{% endif %}">Scorecard</a>
       </nav>

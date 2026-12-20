@@ -82,7 +82,8 @@ DeskPilot/
 │   ├── db.py                # connection, schema, migrations, time helpers, audit log
 │   ├── memory.py            # loads memory.md (user's positioning/rules) as LLM context
 │   ├── llm.py               # LocalLLMClient (OpenAI-compatible), strip_reasoning(), fence() for untrusted text
-│   ├── embeddings.py        # optional local vector embeddings (stdlib) + Reciprocal Rank Fusion (RRF)
+│   ├── embeddings.py        # optional local vector embeddings, numpy (or stdlib) similarity, Reciprocal Rank Fusion (RRF)
+│   ├── ask.py               # "Ask your library": retrieval, grounded prompt, citation cleaning, saved conversations
 │   ├── backup.py            # backup, backup status, restore, full JSON export
 │   ├── calendar_ics.py      # .ics parsing: recurrence, timezones, attendees, cache
 │   ├── indexer.py           # incremental document indexing → documents/doc_chunks/FTS5
@@ -114,7 +115,7 @@ DeskPilot/
 │       ├── __init__.py      # exports create_app
 │       ├── app.py           # FastAPI app factory, strict CSP + Host/Origin middleware, core routes
 │       ├── helpers.py       # stateless sorting, parsing, formatting, and config helpers
-│       ├── routes/          # APIRouter modules (context, tasks, knowledge, scorecard, campaigns)
+│       ├── routes/          # APIRouter modules (context, tasks, knowledge, scorecard, campaigns, ask)
 │       ├── templates/       # Jinja2: base, brief, crm, lead, campaigns, calendar_import, drafts, tasks, knowledge, scorecard
 │       └── static/          # styles.css, app.js (keeps CSP free of inline script handlers)
 ├── tests/                   # pytest suites (phase1 … phase9) + conftest.py
@@ -450,6 +451,8 @@ MIGRATIONS = [
     (3, _migration_3),   # email_key/linkedin_key/name_company_key + backfill + indexes
     (4, _migration_4),   # leads.next_step, snippets, trash
     (5, _migration_5),   # campaigns, account_reports, leads.fit_* / lost_reason / campaign_id, touches.context
+    (6, _migration_6),   # doc_embeddings (optional local vectors)
+    (7, _migration_7),   # ask_conversations, ask_messages ("Ask your library")
 ]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 ```
@@ -469,8 +472,10 @@ flowchart LR
     J -->|yes| K["_migration_4"] --> L["user_version = 4; commit"]
     J -->|no| M{"< 5?"}
     L --> M
-    M -->|yes| N["_migration_5"] --> O["user_version = 5; commit"] --> I["refresh_lead_match_keys()"]
-    M -->|no| I
+    M -->|yes| N["_migration_5"] --> O["user_version = 5; commit"] --> R{"< 7?"}
+    M -->|no| R
+    R -->|yes| S["_migration_6, _migration_7<br/>(same pattern)"] --> I["refresh_lead_match_keys()"]
+    R -->|no| I
 ```
 
 **When it runs:** `init_db()` is called by `deskpilot init`, by `deskpilot serve`, and by `create_app()`, so starting the dashboard upgrades the database.
@@ -628,7 +633,8 @@ stateDiagram-v2
   * `start_index_job` inserts an `index_jobs` row and runs `_run_job` on a daemon thread. A process-wide `_JOB_LOCK` plus the "active job" check prevents two jobs for the same folder;
   * `_run_job` holds the global `_RUN_LOCK` while it works, so only **one** job indexes at a time across all folders; the others stay `queued` until their turn;
   * `recover_interrupted_jobs` (called by `create_app`) marks jobs left `queued`/`running` by a crash as `failed`.
-* **Search** (`search_local_docs`): `sanitize_fts_query` turns arbitrary input into quoted FTS5 tokens joined with AND (`all`) or OR (`any`, with stopwords removed), so user text can never inject FTS syntax. Results are ranked by `bm25()` and snippets are cleaned for display.
+* **Search** (`search_local_docs`): `sanitize_fts_query` turns arbitrary input into quoted FTS5 tokens joined with AND (`all`) or OR (`any`, with stopwords removed), so user text can never inject FTS syntax. Results are ranked by `bm25()` and snippets are cleaned for display. The default `match_mode="auto"` runs the strict `all` pass first and tops it up with `any` hits (deduplicated by chunk), so a question written as a sentence still finds passages. `search_router` tries strict local hits, then a cached web answer, then loose local hits, then reports a miss.
+* **Semantic search** (`embeddings.py`, opt-in with `DESKPILOT_EMBED_ENABLED`): `deskpilot embed` calls an OpenAI-compatible `/embeddings` endpoint for chunks without a vector (resumable; `on_progress` reports progress) and stores packed float32 vectors in `doc_embeddings`. `embedding_prefixes(model)` adds the `search_document: ` / `search_query: ` task prefixes nomic models expect (override with `DESKPILOT_EMBED_DOC_PREFIX` / `_QUERY_PREFIX`). At query time, if numpy is available, all vectors for the model are loaded once into a unit-normalised matrix cached per (database, model) and refreshed when the row count or newest `created_at` changes; a matrix product plus `argpartition` returns the top hits in well under a second for hundreds of thousands of passages. Without numpy a pure-Python scan is used. `hybrid_search` fuses FTS5 and semantic rankings with RRF and falls back to FTS5 alone if the embedding server is down.
 
 ### 7.8 `tools/web_search.py` + `tools/cache.py`: opt-in web search
 
@@ -722,6 +728,17 @@ Only the Knowledge page calls this, and only when the user ticks "include web". 
 * `validate_report_payload(data, source_ids)` is the safety net: facts whose `source_ids` contain no known id (or that are bare strings) are **moved to hypotheses** with the basis "Stated as a fact but not supported by a cited source"; blank items are dropped; lists are capped at `MAX_ITEMS`.
 * On `LLMError`, unreadable JSON, or `use_llm=False`, `_template_payload` builds a report from CRM fields (cited `CRM`) and the qualification's open questions, and a warning says why.
 * Reports are inserted as `unreviewed` with `model` (the client's `model` attribute, or `template`), `used_web`, and the full source list (id, kind, title, location, date, excerpt). `set_report_status` / `delete_account_report` audit their changes. `list_account_reports` returns newest first.
+
+### 7.19 `ask.py`: "Ask your library"
+
+* `retrieve_sources(question, history)`: hybrid search when embeddings are enabled (FTS5 `auto` otherwise), asking for `top_k × 3` candidates; reads the **full** chunk text; drops near-duplicates by a text fingerprint; keeps at most `MAX_PER_DOCUMENT` (3) passages per document and `top_k` (10) overall. A short follow-up (< 8 words) is searched together with the previous question.
+* `excerpt_budget(count)` sizes each passage so prompt plus answer fit `DESKPILOT_LLM_CONTEXT` (default 8192 tokens, ~3.2 characters per token, 2,600 tokens reserved), capped at `EXCERPT_CHARS`.
+* Optional `web_sources` (Tavily through `search_web`, cached) adds `W1…` sources; only the question text is sent.
+* The system prompt (with `with_untrusted_rule`) requires `[n]` citations for every claim, forbids inventing sources, and asks the model to say when the library does not cover something. With `allow_general=True` the model may add training knowledge only under the heading `GENERAL_HEADING`; otherwise it must not. Passages are fenced with `fence()`; the last `HISTORY_TURNS` (3) exchanges are included.
+* `clean_citations` removes references to sources that were not supplied. `_grounding` labels the answer `library`, `partial`, `general`, `none` or `error`.
+* No sources and general knowledge off → a fixed "not covered" answer **without** calling the model. On `LLMError` the retrieved passages are still stored and shown with grounding `error`.
+* Both messages are stored in `ask_messages` (sources as JSON, grounding, model) and audited as `ask.answer`; `delete_conversation` audits `ask.delete`. The client uses `DESKPILOT_ASK_TIMEOUT` (default 600 s) because large local models are slow.
+* Web: `routes/ask.py` (`GET /ask?c=`, async `POST /ask` running `ask()` in a threadpool, `POST /ask/{id}/delete`). `helpers.ask_answer_html` escapes the model output **first**, then renders a safe Markdown subset (paragraphs, lists, headings, bold, code, tables, rules) and turns valid `[n]` into links to the source list. CLI: `deskpilot ask` (one-shot or interactive, `-c` to continue).
 
 ## 8. Key data flows (sequence diagrams)
 
@@ -977,6 +994,28 @@ sequenceDiagram
     Note over U,DB: Brief, CRM and lead page now show the recommendation from recommend_next_action
 ```
 
+### 8.10a Ask your library
+
+```mermaid
+sequenceDiagram
+    actor U as You
+    participant R as routes/ask.py
+    participant A as ask.py
+    participant S as search (FTS5 + embeddings)
+    participant L as Local LLM
+    participant D as SQLite
+    U->>R: POST /ask (question, allow_general, include_web)
+    R->>A: ask() in threadpool
+    A->>S: hybrid search (top_k × 3)
+    S-->>A: ranked passages
+    A->>D: full chunk text, dedupe, ≤3 per document
+    A->>L: system rules + fenced passages + history + question
+    L-->>A: answer with [n] citations
+    A->>A: clean_citations, grounding label
+    A->>D: store user + assistant messages, audit ask.answer
+    R-->>U: 303 → /ask?c=ID#m{message}
+```
+
 ### 8.10 Request lifecycle (any POST)
 
 ```mermaid
@@ -1042,6 +1081,8 @@ flowchart LR
 | GET | `/knowledge` | Folders, jobs, local and optional web search |
 | POST | `/knowledge/add` · `/knowledge/{id}/index` · `/knowledge/{id}/delete` | Folder management |
 | GET | `/scorecard` | Outcome scorecard (`?days=`), weekly trend, all-time funnel, revenue by source, lost reasons |
+| GET | `/ask` | Ask your library (`?c=` opens a saved conversation; 404 if unknown) |
+| POST | `/ask` · `/ask/{id}/delete` | Ask a question (new or continued conversation) · delete a conversation |
 
 ### 9.3 Conventions
 
@@ -1127,6 +1168,13 @@ Configuration comes from the environment, loaded from `.env` by `python-dotenv` 
 | `DESKPILOT_BACKGROUND_INDEXING` | `true` | index jobs on threads vs inline |
 | `DESKPILOT_WEB_SEARCH_ENABLED` | `true` | master switch for live web search |
 | `DESKPILOT_DASHBOARD_URL` | `http://127.0.0.1:8765/` | link shown in the desktop notification |
+| `DESKPILOT_EMBED_ENABLED` | `false` | semantic search on/off |
+| `DESKPILOT_EMBED_BASE_URL` | `http://127.0.0.1:11434/v1` | embeddings endpoint |
+| `DESKPILOT_EMBED_MODEL` | `nomic-embed-text` | embedding model |
+| `DESKPILOT_EMBED_TIMEOUT` | `60` (seconds) | per embedding request |
+| `DESKPILOT_EMBED_DOC_PREFIX` / `_QUERY_PREFIX` | nomic: `search_document: ` / `search_query: ` | task prefixes |
+| `DESKPILOT_LLM_CONTEXT` | `8192` (tokens) | Ask passage sizing |
+| `DESKPILOT_ASK_TIMEOUT` | `600` (seconds) | Ask LLM client timeout |
 | `TAVILY_API_KEY` | (none) | web search |
 
 `create_app()` reads `.env` once at startup. Changing `.env` requires restarting the dashboard. CLI commands read it on every run.
@@ -1155,6 +1203,7 @@ Configuration comes from the environment, loaded from `.env` by `python-dotenv` 
 | `test_phase5.py` | Migrations, follow-up loop, draft transitions, security guards, duplicates, import/export, calendar capture, scorecard outcomes, background jobs, pagination, snooze, task edit, caches, performance |
 | `test_phase7.py` | Owner-only permissions, pre-migration backup, symlink containment, backup status (footer, notification, CLI), backup → restore round trip, bad backup files, JSON export, one index job at a time, prompt fencing, recycle-bin wording |
 | `test_phase8.py` | Follow-up context inference and rules, recommendations, qualification score and buckets, funnel/win rate/lost reasons, campaigns (CRUD, metrics, CSV import), account research (citation validation, template fallback, web sends only the company name), lost-reason prompt, migration 5, merge/trash of new data |
+| `test_ask.py` | Schema v7, search fallback, retrieval (dedupe, full passages, per-document cap), citations, grounding, follow-ups, no-match short-circuit, model failure, HTML rendering and escaping, conversations, web flow, CLI, embedding prefixes, progress and numpy search |
 | `test_phase6.py` | Schema v4, next step, lead drafts and posts (prompt contents, templates, LLM fallback), meeting prep, menu counts, sorting, notifications, weekly trend, merge, snippets, recycle bin, phone layout |
 
 ### 14.3 Conventions
@@ -1289,7 +1338,8 @@ All of this lives in `backup.py`; the CLI and web layer only call it.
 
 * **Single user, no authentication.** By design; see [§10](#10-security-model).
 * **Single process for flash and LLM-brief state.** Use one uvicorn worker.
-* **Semantic search is opt-in and brute-force.** Keyword search (FTS5/BM25) is the default. With `DESKPILOT_EMBED_ENABLED=true` and `deskpilot embed`, `embeddings.py` stores float32 vectors in `doc_embeddings` and fuses both rankings with Reciprocal Rank Fusion. Similarity is computed in Python over all stored vectors, which is fine for a personal library; a vector index (e.g. `sqlite-vec`) would be needed for very large collections.
+* **Semantic search is opt-in and exact (no ANN index).** Keyword search (FTS5/BM25) is the default. With `DESKPILOT_EMBED_ENABLED=true` and `deskpilot embed`, vectors are compared with one numpy matrix product held in memory (about 1.3 GB for 400k passages at 768 dimensions). That is exact and fast for a personal library; an approximate index (e.g. `sqlite-vec`, FAISS) would be needed for millions of passages or low-memory machines.
+* **Ask answers are only as good as retrieval.** The model sees 10 passages; questions that need a whole book's argument, or facts spread across many books, are answered partially. A knowledge graph (entities and relations extracted by the LLM) could help with "how are X and Y connected" questions, but extracting one from a large library with a local model takes days; it is a candidate for a curated subset.
 * **No OCR** for scanned PDFs.
 * **No email or LinkedIn integration.** Sending stays manual by design. Logging replies is manual ("They replied"); mailbox ingestion would be a natural next lead source (§16.6).
 * **Enum changes need table rebuilds** because of SQL `CHECK` constraints.

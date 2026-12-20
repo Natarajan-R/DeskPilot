@@ -45,6 +45,8 @@ EXPORT_TABLES = (
     "tasks",
     "snippets",
     "account_reports",
+    "ask_conversations",
+    "ask_messages",
     "watched_folders",
     "trash",
     "audit_log",

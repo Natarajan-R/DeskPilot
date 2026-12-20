@@ -302,6 +302,34 @@ def _migration_6(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migration_7(conn: sqlite3.Connection) -> None:
+    """Saved "Ask your library" conversations: questions, grounded answers and their sources."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS ask_conversations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS ask_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id INTEGER NOT NULL REFERENCES ask_conversations(id) ON DELETE CASCADE,
+            role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+            content TEXT NOT NULL,
+            sources_json TEXT NOT NULL DEFAULT '[]',
+            grounding TEXT CHECK (grounding IS NULL OR grounding IN ('library', 'partial', 'general', 'none', 'error')),
+            model TEXT,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_ask_messages_conversation ON ask_messages(conversation_id, id);
+        CREATE INDEX IF NOT EXISTS idx_ask_conversations_updated ON ask_conversations(updated_at);
+        """
+    )
+
+
 # Ordered (version, migration) pairs. Append new migrations; never edit applied ones.
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (2, _migration_2),
@@ -309,6 +337,7 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (4, _migration_4),
     (5, _migration_5),
     (6, _migration_6),
+    (7, _migration_7),
 ]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 

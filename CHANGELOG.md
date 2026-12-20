@@ -4,6 +4,17 @@ All notable changes to **DeskPilot** after `v0.4.0` (`2b58656`) are documented h
 
 DeskPilot is designed, built and maintained by **Natarajan Ramasamy**, author of four hands-on books on local-first AI. See [docs/AUTHOR.md](docs/AUTHOR.md) for the full bio, books and contact details.
 
+## 0.5.0 — Ask your library
+
+### Added
+* **Ask your library** (`/ask` page, `deskpilot ask` CLI): questions answered by your local LLM from your indexed books, PDFs and notes. Every point cites a numbered source (title, page, full passage); training knowledge is allowed only in a labelled *General knowledge (not from your library)* section, or forbidden when unticked; optional web results (question text only, Tavily). Answers carry a grounding label (from your library / partly / general knowledge / not covered). Conversations are saved (migration 7: `ask_conversations`, `ask_messages`), follow-ups keep context, and both are included in `deskpilot export`.
+* **Faster, more accurate semantic search:** nomic task prefixes (`search_document:` / `search_query:`), a cached in-memory numpy similarity matrix (pure-Python fallback), and progress output for `deskpilot embed`.
+* **Settings:** `DESKPILOT_LLM_CONTEXT`, `DESKPILOT_ASK_TIMEOUT`, `DESKPILOT_EMBED_DOC_PREFIX`, `DESKPILOT_EMBED_QUERY_PREFIX`.
+
+### Fixes
+* **Questions found nothing:** keyword search required every word in one passage, so "customer development interviews" returned no results. Search now tops strict matches up with best partial matches (stopwords removed), and the search router tries partial local matches before reporting a miss.
+* **Date-dependent scorecard test:** one dashboard test compared actions stamped with the real clock against a fixed date and failed from 2026-12-20; it now uses the live clock.
+
 ## Unreleased — Release preparation
 
 ### Fixes

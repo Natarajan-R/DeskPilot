@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}Ask your library — DeskPilot{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Ask your library</h1>
+    <p class="subtitle">
+      {{ status.documents }} documents &middot; {{ status.passages }} passages &middot;
+      {% if status.semantic %}
+        meaning-based search on ({{ status.embedded_pct }}% of passages ready)
+      {% else %}
+        keyword search only{% if status.embedded %} (meaning-based search is switched off){% endif %}
+      {% endif %}
+    </p>
+  </div>
+  {% if conversation %}
+    <div class="ask-head-actions">
+      <a class="btn" href="/ask">New conversation</a>
+      <form method="post" action="/ask/{{ conversation.id }}/delete" data-confirm="Delete this conversation and its answers?">
+        <button type="submit" class="btn btn-delete">Delete</button>
+      </form>
+    </div>
+  {% endif %}
+</div>
+
+<div class="ask-layout">
+  <aside class="card ask-history" aria-label="Recent conversations">
+    <h2>Conversations</h2>
+    {% if conversations %}
+      <ul class="ask-conv-list">
+        {% for c in conversations %}
+          <li class="{% if conversation and c.id == conversation.id %}active{% endif %}">
+            <a href="/ask?c={{ c.id }}">{{ c.title }}</a>
+            <span class="muted">{{ c.updated_at | ts }}</span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">Your questions and answers are saved here, on this machine only.</p>
+    {% endif %}
+  </aside>
+
+  <section class="ask-main">
+    {% if conversation %}
+      <div class="ask-thread">
+        {% for m in conversation.messages %}
+          {% if m.role == 'user' %}
+            <div class="ask-q" id="m{{ m.id }}"><span class="ask-who">You</span>{{ m.content }}</div>
+          {% else %}
+            <article class="card ask-a" id="m{{ m.id }}">
+              {% set badge = {
+                'library': ('From your library', 'badge-ok'),
+                'partial': ('Your library + general knowledge', 'badge-warn'),
+                'general': ('General knowledge — not from your library', 'badge-general'),
+                'none': ('Not covered by your library', 'badge-general'),
+                'error': ('Model error', 'badge-high'),
+              }[m.grounding or 'general'] %}
+              <div class="ask-meta"><span class="badge {{ badge[1] }}">{{ badge[0] }}</span>{% if m.model %}<span class="muted">{{ m.model }}</span>{% endif %}</div>
+              <div class="ask-answer">{{ ask_answer_html(m.content, m.id, m.sources | map(attribute='ref') | list) }}</div>
+              {% if m.sources %}
+                {% set cited = m.sources | selectattr('cited') | list %}
+                {% set others = m.sources | rejectattr('cited') | list %}
+                <details class="ask-sources" {% if loop.last %}open{% endif %}>
+                  <summary>Sources: {{ cited | length }} cited{% if others %}, {{ others | length }} more read{% endif %}</summary>
+                  <ol class="ask-source-list">
+                    {% for s in cited + others %}
+                      <li id="src-{{ m.id }}-{{ s.ref }}" class="{% if not s.cited %}uncited{% endif %}">
+                        <span class="ask-ref">[{{ s.ref }}]</span>
+                        {% if s.kind == 'web' %}
+                          <a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.title }}</a> <span class="muted">(web)</span>
+                        {% else %}
+                          <strong>{{ s.title }}</strong>{% if s.page_number %}, p.{{ s.page_number }}{% endif %}
+                          <div class="muted ask-path">{{ s.file_path }}</div>
+                        {% endif %}
+                        <details class="ask-excerpt"><summary>Show passage</summary><p>{{ s.excerpt }}</p></details>
+                      </li>
+                    {% endfor %}
+                  </ol>
+                </details>
+              {% endif %}
+            </article>
+          {% endif %}
+        {% endfor %}
+      </div>
+    {% else %}
+      <section class="card">
+        <h2>How it works</h2>
+        <p>Ask anything in plain words. DeskPilot finds the most relevant passages in your indexed books and
+          reference documents, and your local model answers from them. Every point taken from your library is
+          cited with the book and page; anything from the model's own knowledge is shown separately and labelled.
+          Nothing leaves this machine unless you tick web search.</p>
+      </section>
+    {% endif %}
+
+    <form method="post" action="/ask" class="card ask-form" data-busy="Thinking… the local model can take a minute">
+      {% if conversation %}<input type="hidden" name="conversation_id" value="{{ conversation.id }}">{% endif %}
+      <label for="ask-question">{% if conversation %}Follow-up question{% else %}Your question{% endif %}</label>
+      <textarea id="ask-question" name="question" rows="3" required maxlength="4000"
+        placeholder="e.g., How should I price a first consulting engagement?"></textarea>
+      <div class="ask-options">
+        <label class="ask-check"><input type="checkbox" name="allow_general" value="1" {% if allow_general %}checked{% endif %}>
+          <span>Also use the model's own knowledge (labelled separately)</span></label>
+        <label class="ask-check {% if not web_available %}disabled{% endif %}"><input type="checkbox" name="include_web" value="1" {% if not web_available %}disabled{% endif %}>
+          <span>Also search the web{% if not web_available %} (needs <code>TAVILY_API_KEY</code> in .env){% else %} (sends the question to the search service){% endif %}</span></label>
+      </div>
+      <div class="ask-actions"><button type="submit" class="btn btn-primary">Ask</button></div>
+    </form>
+  </section>
+</div>
+{% endblock %}

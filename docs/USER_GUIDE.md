@@ -50,6 +50,13 @@ Requires **Python 3.11+**. Core dependencies: `pydantic`, `pymupdf`, `python-dot
 | `DESKPILOT_MEMORY_PATH` | `memory.md` | Overridden by `--memory`. |
 | `DESKPILOT_ALLOWED_HOSTS` | `127.0.0.1,localhost,::1` | Dashboard Host allowlist. `serve --host X` adds `X` automatically. |
 | `DESKPILOT_BACKGROUND_INDEXING` | `true` | Index Knowledge folders in a background thread from the UI. |
+| `DESKPILOT_EMBED_ENABLED` | `false` | Turn on meaning-based (semantic) search; needs a local embedding model (see *Ask your library*). |
+| `DESKPILOT_EMBED_BASE_URL` | `http://127.0.0.1:11434/v1` | OpenAI-compatible `/embeddings` endpoint (e.g. Ollama). |
+| `DESKPILOT_EMBED_MODEL` | `nomic-embed-text` | Embedding model name. |
+| `DESKPILOT_EMBED_TIMEOUT` | `60` | Seconds per embedding request. |
+| `DESKPILOT_EMBED_DOC_PREFIX` / `DESKPILOT_EMBED_QUERY_PREFIX` | `search_document: ` / `search_query: ` for nomic models, else empty | Task prefixes some embedding models expect. |
+| `DESKPILOT_LLM_CONTEXT` | `8192` | Context window of your LLM server, in tokens; Ask sizes the passages it sends to fit. |
+| `DESKPILOT_ASK_TIMEOUT` | `600` | Seconds to wait for an Ask answer. |
 | `TAVILY_API_KEY` | empty | Required only for live web search. |
 | `DESKPILOT_WEB_SEARCH_ENABLED` | `true` | Set `false` to forbid live web calls (cached results still display). |
 
@@ -227,6 +234,24 @@ Add tasks (title, goal, due, priority); change status inline (Todo / In Progress
 * Only one folder is indexed at a time; if you add or re-index several, the others wait as **queued** and run in turn. Files that are symbolic links pointing **outside** the watched folder are skipped (and logged), so a link cannot pull private files into the index.
 * **Re-index** detects changed files by SHA-256 and **prunes** entries for files deleted from a present folder. **Remove** stops tracking but keeps indexed content (useful for portable drives).
 
+### `/ask` — Ask your library
+
+A chat with your local LLM that answers from your own books, PDFs and notes.
+
+* **How an answer is built:** DeskPilot finds the 10 best passages for your question (keyword search, plus meaning-based search when embeddings are on), at most 3 from any one document, and sends them to the model with the question and the last three exchanges of the conversation. The model must cite every point as `[1]`, `[2]`… and say plainly when your library doesn't cover something.
+* **Sources:** under each answer, the cited passages are listed first (book title, page, and the full passage when expanded); click a `[n]` in the answer to jump to it. Passages that were found but not cited are listed separately.
+* **Grounding badge:** *From your library* (every point cited), *Partly from your library* (citations plus general knowledge), *General knowledge* (nothing relevant in your library), or *Not covered*.
+* **General knowledge:** ticked by default. The model may add what it knows from training in a final section headed *General knowledge (not from your library)*, so you can always tell the two apart. Untick it to get library-only answers.
+* **Include web results:** needs `TAVILY_API_KEY`. Sends **only your question text** to the search service and adds the results as extra sources (`[W1]`…).
+* **Conversations** are saved in the database and listed on the left; follow-up questions ("what about pricing?") use the previous question for context. **Delete** removes a conversation.
+* **Speed:** a large local model takes about a minute per answer; the button shows *Thinking…* while it works.
+
+**Turning on meaning-based search (recommended):** keyword search finds passages that use your words; meaning-based search also finds passages that say the same thing differently.
+
+1. `ollama pull nomic-embed-text` (about 270 MB, downloaded once).
+2. In `.env`: `DESKPILOT_EMBED_ENABLED=true` (the base URL and model defaults already point to Ollama).
+3. `deskpilot embed --batch-size 64`. It shows progress and can be stopped and restarted; it continues where it left off. A large library takes hours the first time. Run it again after indexing new books (only new passages are processed).
+
 ### `/scorecard` — Sales scorecard
 
 Window pills 7 / 14 / 30 / 90 days (`?days=1..365`).
@@ -248,7 +273,9 @@ All commands load `.env` and accept `--db PATH`.
 | :--- | :--- |
 | `deskpilot init` | Create/migrate the database. |
 | `deskpilot index FOLDERS... [--doc-type book\|web_pdf\|note]` | Incremental index; prunes deleted files in present folders; unmounted folders are skipped without pruning. |
-| `deskpilot search QUERY [--top-k 5] [--doc-type ...]` | Local FTS5 first, then `query_cache`, else miss. |
+| `deskpilot search QUERY [--top-k 5] [--doc-type ...]` | Local FTS5 (all words) first, then `query_cache`, then best partial matches, else miss. |
+| `deskpilot embed [--batch-size 64]` | Build embeddings for passages that don't have one yet (resumable, prints progress). |
+| `deskpilot ask [QUESTION] [--no-general] [--web] [-c ID] [--top-k 10]` | Ask your library; prints the answer, its grounding and the cited sources. Without a question it starts an interactive chat; `-c` continues a saved conversation. |
 | `deskpilot brief [--save-draft] [--no-llm] [--as-of DATE] [--stale-days 5] [--ics PATH]... [--memory PATH]` | Morning Brief in Markdown; `--save-draft` queues at most one non-duplicate draft. |
 | `deskpilot scorecard [--days 7] [--as-of DATE] [--weeks N] [--funnel]` | Outcomes, pipeline, offers, and activity tables; `--weeks 8` adds the weekly trend; `--funnel` adds the all-time funnel, revenue by source and lost reasons. |
 | `deskpilot notify [--print] [--ics PATH]...` | Desktop notification (Linux `notify-send`, macOS) summarising follow-ups due, drafts to review, approved-but-unsent drafts, meetings (and how many are with leads), and overdue tasks; `--print` prints it instead. |
@@ -256,7 +283,7 @@ All commands load `.env` and accept `--db PATH`.
 | `deskpilot backup [--dir DIR] [--keep 30]` | Consistent online SQLite backup with integrity check; owner-only file; rotates old copies. `--dir` defaults to `DESKPILOT_BACKUP_DIR`, else `./backups`. |
 | `deskpilot backup --status` | When the newest backup was made; exits with code 1 and a warning if none in the last 8 days. |
 | `deskpilot restore FILE [--yes]` | Check a backup, take a safety copy of the current database (`pre-restore-*.db`), then restore. Stop the dashboard first. |
-| `deskpilot export --out FILE.json` | Export everything (leads, activity, drafts, tasks, snippets, folders, recycle bin, audit log) as one JSON file. |
+| `deskpilot export --out FILE.json` | Export everything (leads, activity, drafts, tasks, snippets, Ask conversations, folders, recycle bin, audit log) as one JSON file. |
 | `deskpilot lead add --name TEXT [--company] [--role] [--email] [--linkedin-url] [--source] [--stage] [--offer Product\|Consulting] [--deal-value N] [--expected-close-date DATE] [--pain-point] [--next-action-date DATE] [--next-step TEXT] [--notes] [--campaign NAME]` | Add a lead (duplicates rejected; a new campaign name is created). |
 | `deskpilot lead list [--stage] [--bucket focus] [--by-score]` | List leads with score and bucket (`--bucket` takes `focus`, `awaiting`, `nurture`, `deprioritise` or `closed`, any case). |
 | `deskpilot lead show ID` | Lead fields, score with reasons and open questions, recommended next action, history with contexts, account reports. |
@@ -360,6 +387,7 @@ Because `--save-draft` skips leads that already have an unsent draft, running it
 | `documents`, `doc_chunks`, `doc_chunks_fts` | Indexed files, ~2,000-char chunks (250 overlap), FTS5 index. |
 | `doc_embeddings` | Optional packed float32 local vector embeddings (`chunk_id` FK, `ON DELETE CASCADE`) for hybrid semantic + FTS5 search. |
 | `query_cache` | Normalized web-search cache with TTL. |
+| `ask_conversations`, `ask_messages` | Ask conversations; each answer stores its sources, grounding and model. Deleted together. |
 | `watched_folders`, `index_jobs` | Knowledge folders and background indexing runs. |
 | `audit_log` | Append-only log written in the same transaction as each change. |
 
@@ -375,6 +403,7 @@ Because `--save-draft` skips leads that already have an unsent draft, running it
 * Recycle bin: `trash.restore` (deletes store a snapshot in the `trash` table; it can be restored for 30 days, then it is permanently deleted)
 * Knowledge: `folder.add`, `folder.delete`, `index.run`, `embeddings.index`
 * Cache / web: `cache.save`, `search.web`
+* Ask: `ask.answer`, `ask.delete`
 
 ### Timestamps and time zones
 
@@ -388,7 +417,7 @@ The database, its folder, backups, exports and the timers' output are created re
 
 Lead fields, notes, interaction history, calendar text, document excerpts and web results are passed to the model inside clearly marked `<untrusted-data>` blocks, and the model is told to treat them as information only. A note or PDF that says "ignore your instructions…" is therefore not obeyed. Only `memory.md` and what you type into a form are treated as instructions. Always read a draft before approving it.
 
-**What leaves your machine:** nothing, unless you click **Search Local + Web** on the Knowledge page or tick **Include web research** on a lead. Web research sends only the company name (plus the word "company") to the search service; results are cached for 24 hours.
+**What leaves your machine:** nothing, unless you click **Search Local + Web** on the Knowledge page, tick **Include web research** on a lead, or tick **Include web results** on the Ask page. Lead research sends only the company name (plus the word "company"); Ask sends only your question text. Results are cached for 24 hours.
 
 ---
 

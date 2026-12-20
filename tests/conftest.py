@@ -25,5 +25,13 @@ def _deskpilot_test_env(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytes
         "DESKPILOT_OWNER_EMAILS",
         "DESKPILOT_WEEKLY_OUTREACH_TARGET",
         "DESKPILOT_WEB_SEARCH_ENABLED",
+        "DESKPILOT_EMBED_ENABLED",
+        "DESKPILOT_EMBED_BASE_URL",
+        "DESKPILOT_EMBED_MODEL",
+        "DESKPILOT_EMBED_DOC_PREFIX",
+        "DESKPILOT_EMBED_QUERY_PREFIX",
+        "DESKPILOT_LLM_CONTEXT",
+        "DESKPILOT_ASK_TIMEOUT",
+        "TAVILY_API_KEY",
     ):
         monkeypatch.delenv(name, raising=False)

@@ -15,13 +15,23 @@ from deskpilot.models import DocumentType, QueryCacheEntry
 from deskpilot.tools.cache import get_cached_query
 
 _FTS_TOKEN_RE = re.compile(r"\w+", flags=re.UNICODE)
-_FTS_STOPWORDS = frozenset({"and", "the", "for", "with", "of", "to", "in", "a", "an"})
+_FTS_STOPWORDS = frozenset(
+    {
+        "a", "about", "an", "and", "are", "as", "at", "be", "by", "can", "could", "do", "does",
+        "for", "from", "how", "i", "in", "is", "it", "me", "my", "of", "on", "or", "our", "should",
+        "that", "the", "this", "to", "vs", "was", "we", "what", "when", "where", "which", "who",
+        "why", "with", "would", "you", "your",
+    }
+)
 _BULLET_PUA_RE = re.compile(r"[\uf0b7\uf0a7\uf0d8\uf076\uf0b0\uf0fc]")
 _PUA_OR_REPLACEMENT_RE = re.compile(r"[\ue000-\uf8ff\ufffd]")
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _MULTI_BULLET_RE = re.compile(r"(?:•\s*){2,}")
 _MULTI_SPACE_RE = re.compile(r"\s+")
-MatchMode = Literal["all", "any"]
+MatchMode = Literal["all", "any", "auto"]
+"""``all``: every word must appear. ``any``: any non-stopword may appear (BM25 ranks passages with
+more of the words higher). ``auto``: ``all`` first, then topped up with ``any`` hits, so a question
+written as a sentence still finds the closest passages."""
 
 
 def clean_excerpt_text(text: str) -> str:
@@ -64,6 +74,7 @@ def sanitize_fts_query(query: str, match_mode: MatchMode = "all") -> str:
     """Convert arbitrary user text into a safe SQLite FTS5 MATCH expression."""
     if match_mode not in ("all", "any"):
         raise ValueError(f"match_mode must be 'all' or 'any', got {match_mode!r}")
+    # ``auto`` is resolved by ``_fts_search`` into an ``all`` pass and an ``any`` pass.
 
     tokens = _FTS_TOKEN_RE.findall(query)
     if match_mode == "any":
@@ -81,6 +92,17 @@ def _fts_search(
     match_mode: MatchMode,
     db_path: str | Path | None,
 ) -> list[SearchResult]:
+    if match_mode == "auto":
+        strict = _fts_search(query, top_k, doc_type, "all", db_path)
+        if len(strict) >= top_k:
+            return strict
+        seen = {hit.chunk_id for hit in strict}
+        loose = [
+            hit
+            for hit in _fts_search(query, top_k + len(strict), doc_type, "any", db_path)
+            if hit.chunk_id not in seen
+        ]
+        return strict + loose[: top_k - len(strict)]
     fts_query = sanitize_fts_query(query, match_mode=match_mode)
     if not fts_query:
         return []
@@ -131,7 +153,7 @@ def search_local_docs(
     query: str,
     top_k: int = 5,
     doc_type: DocumentType | str | None = None,
-    match_mode: MatchMode = "all",
+    match_mode: MatchMode = "auto",
     semantic: bool = False,
     embedder: EmbeddingClient | None = None,
     db_path: str | Path | None = None,
@@ -185,29 +207,23 @@ def search_router(
     now: datetime | None = None,
     db_path: str | Path | None = None,
 ) -> SearchRouterResult:
-    """Resolve a query via local index first, then TTL query cache, else miss."""
-    local_results = search_local_docs(
-        query,
-        top_k=top_k,
-        doc_type=doc_type,
-        match_mode="all",
-        semantic=semantic,
-        embedder=embedder,
-        db_path=db_path,
-    )
-    if local_results:
-        return SearchRouterResult(
-            query=query,
-            source="local",
-            local_results=local_results,
-        )
+    """Resolve a query: exact local matches, then a cached web result for this exact query,
+    then the closest partial local matches, else miss.
+
+    The cache check sits between the strict and the loose local pass so an earlier web answer
+    for the same query is not shadowed by passages that only share a word or two with it.
+    """
+    common = {"top_k": top_k, "doc_type": doc_type, "semantic": semantic, "embedder": embedder, "db_path": db_path}
+    strict = search_local_docs(query, match_mode="all", **common)
+    if strict:
+        return SearchRouterResult(query=query, source="local", local_results=strict)
 
     cached = get_cached_query(query, now=now, db_path=db_path)
     if cached is not None:
-        return SearchRouterResult(
-            query=query,
-            source="cache",
-            cache_entry=cached,
-        )
+        return SearchRouterResult(query=query, source="cache", cache_entry=cached)
+
+    loose = search_local_docs(query, match_mode="any", **common)
+    if loose:
+        return SearchRouterResult(query=query, source="local", local_results=loose)
 
     return SearchRouterResult(query=query, source="miss")

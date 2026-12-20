@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Iterable
 from typing import Any
 
+from markupsafe import Markup, escape
 from pydantic import ValidationError
 
 from deskpilot.db import local_tz, parse_timestamp
@@ -155,3 +157,113 @@ def money(value: float | None) -> str:
         return "—"
     return f"{value:,.0f}"
 
+
+
+_ASK_CITE_RE = re.compile(r"\[(W?\d+)\]")
+_ASK_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
+_ASK_CODE_RE = re.compile(r"`([^`]+)`")
+_ASK_BULLET_RE = re.compile(r"^\s*[-*•]\s+(.*)$")
+_ASK_NUMBER_RE = re.compile(r"^\s*\d+[.)]\s+(.*)$")
+_ASK_HEADING_RE = re.compile(r"^\s*#{1,4}\s+(.*)$")
+
+
+def ask_answer_html(text: str, message_id: int, refs: Iterable[str]) -> Markup:
+    """Render a model answer as safe HTML: paragraphs, bullets, bold, code and clickable citations.
+
+    Everything is HTML-escaped first; only the small set of tags below is ever produced.
+    """
+    from deskpilot.ask import GENERAL_HEADING
+
+    valid = set(refs)
+
+    def inline(raw: str) -> str:
+        out = str(escape(raw))
+        out = _ASK_BOLD_RE.sub(r"<strong>\1</strong>", out)
+        out = _ASK_CODE_RE.sub(r"<code>\1</code>", out)
+
+        def cite(match: re.Match[str]) -> str:
+            ref = match.group(1)
+            if ref not in valid:
+                return match.group(0)
+            return f'<a class="cite" href="#src-{message_id}-{ref}">[{ref}]</a>'
+
+        return _ASK_CITE_RE.sub(cite, out)
+
+    html: list[str] = []
+    paragraph: list[str] = []
+    list_tag: str | None = None
+    table: list[list[str]] = []
+
+    def flush_table() -> None:
+        if not table:
+            return
+        head, *body = table
+        html.append('<div class="ask-table-wrap"><table class="ask-table"><thead><tr>')
+        html.append("".join(f"<th>{inline(cell)}</th>" for cell in head))
+        html.append("</tr></thead><tbody>")
+        for row in body:
+            html.append("<tr>" + "".join(f"<td>{inline(cell)}</td>" for cell in row) + "</tr>")
+        html.append("</tbody></table></div>")
+        table.clear()
+
+    def flush_paragraph() -> None:
+        if paragraph:
+            html.append("<p>" + "<br>".join(paragraph) + "</p>")
+            paragraph.clear()
+
+    def close_list() -> None:
+        nonlocal list_tag
+        if list_tag:
+            html.append(f"</{list_tag}>")
+            list_tag = None
+
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 1:
+            flush_paragraph()
+            close_list()
+            cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+            if not all(re.fullmatch(r":?-{2,}:?", cell) for cell in cells if cell):
+                table.append(cells)
+            continue
+        flush_table()
+        if not stripped:
+            flush_paragraph()
+            close_list()
+            continue
+        if re.fullmatch(r"(-{3,}|\*{3,}|_{3,})", stripped):
+            flush_paragraph()
+            close_list()
+            html.append("<hr>")
+            continue
+        bare = stripped.strip("*#_ ").lower()
+        if bare.startswith(GENERAL_HEADING.lower().rstrip(":")):
+            flush_paragraph()
+            close_list()
+            html.append(f'<div class="ask-general-heading">{escape(GENERAL_HEADING)}</div>')
+            rest = stripped.split(":", 1)[1].strip().strip("*_").strip() if ":" in stripped else ""
+            if rest:
+                paragraph.append(inline(rest))
+            continue
+        heading = _ASK_HEADING_RE.match(stripped)
+        bullet = _ASK_BULLET_RE.match(stripped)
+        number = _ASK_NUMBER_RE.match(stripped)
+        if heading:
+            flush_paragraph()
+            close_list()
+            html.append(f"<h4>{inline(heading.group(1))}</h4>")
+        elif bullet or number:
+            flush_paragraph()
+            tag = "ul" if bullet else "ol"
+            if list_tag != tag:
+                close_list()
+                html.append(f"<{tag}>")
+                list_tag = tag
+            html.append(f"<li>{inline((bullet or number).group(1))}</li>")  # type: ignore[union-attr]
+        else:
+            close_list()
+            paragraph.append(inline(stripped))
+    flush_table()
+    flush_paragraph()
+    close_list()
+    return Markup("".join(html))
